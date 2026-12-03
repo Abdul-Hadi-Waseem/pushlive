@@ -7,28 +7,31 @@ broadcast-style 1080p50 test stream, shows you live whether it's getting through
 link drops, and stops cleanly when you press Ctrl+C.
 
 ```
-brew install ffmpeg
 npx pushlive
 ```
 
+Pushlive needs ffmpeg. If yours is missing, or can't send SRT (Homebrew's standard `brew install ffmpeg` can't),
+Pushlive offers to install one that can, with Homebrew, and then carries on. That build compiles from source, so it
+takes a few minutes the first time.
+
 ## Just run `pushlive`
 
-Run it with no URL and it asks you everything, one menu at a time. Use the arrow keys (or j/k, or a number) to pick,
-Enter to accept, and `c` to type your own value. The default is always pre-selected, so Enter all the way through
-pushes with sensible settings.
+Run it with no URL and it asks you everything, one step at a time. First it asks for the URL: paste it, and the
+protocol is read from it. Press Enter instead to pick a protocol from a menu. In the menus, use the arrow keys (or
+j/k, or a number) to pick, Enter to accept, and `c` to type your own value. The default is always pre-selected, so
+Enter all the way through pushes with sensible settings.
 
 ```
-? Protocol (↑/↓ move · Enter select · c custom)
+? Protocol (↑/↓ move · Enter select)
   ❯ SRT    srt://host:port  (default)
     RTMP   rtmp://host/app + stream key
     RTMPS  rtmps://host/app + stream key
     RTSP   rtsp://host:port/path
     …
-    ✎ Custom…
 ```
 
-It only asks what applies: SRT latency and stream ID for SRT, the stream key for RTMP, loop-or-once only for a video
-file, B-frames only when the profile allows them. Then the source (a test pattern or one of your newest videos from
+It only asks what applies: SRT latency and stream ID for SRT, the stream key for RTMP (unless the URL already has
+one), loop-or-once only for a video file, B-frames only when the profile allows them. Then the source (a test pattern or one of your newest videos from
 this folder, ~/Movies or ~/Downloads), how long to run, and every video and audio setting. At the end it prints the
 same push as one command, so you can run it again without the questions or send it to someone.
 
@@ -119,8 +122,10 @@ pushlive "srt://host:port" --minutes 5 && echo "pushed for 5 minutes"
 
 ## Troubleshooting
 
-- **"ffmpeg is not installed" / "can't send …"**: `brew install ffmpeg`. Homebrew's ffmpeg sends every protocol
-  above except RIST.
+- **"ffmpeg is not installed" / "Your ffmpeg can't send SRT"**: say Yes when Pushlive offers to install one. Or do it
+  yourself: `brew tap homebrew-ffmpeg/ffmpeg && brew install homebrew-ffmpeg/ffmpeg/ffmpeg --with-srt` (after
+  `brew uninstall ffmpeg` if you installed the standard one). Homebrew's standard ffmpeg has no SRT or RIST; it does
+  send RTMP, RTSP, RTP, UDP and TCP. Add `--with-librist` for RIST.
 - **"Could not connect" four times**: the URL, port, stream key or streamid is wrong, the receiver isn't running
   yet, or a firewall is in the way. SRT, UDP and RTP use UDP; RTMP, RTSP and TCP use TCP.
 - **"Falling behind: your upload is the limit"**: your connection can't carry the bitrate. Each stream needs at
@@ -138,7 +143,7 @@ that list processes (Activity Monitor, `ps`) can see it while Pushlive runs. Tha
 
 ## Requirements
 
-macOS, Node.js 22 or newer, and ffmpeg (`brew install ffmpeg`).
+macOS, Node.js 20 or newer, and ffmpeg (Pushlive offers to install it with Homebrew).
 
 ## License
 

@@ -2,11 +2,14 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { Cancelled } from './ask.js';
-import { CANCELLED_EXIT, Defaults, ENCODE_FLAGS, ExitCode, Glyph, HELP, Limits, PRESETS, PROFILES, SCHEMES_TEXT, type Protocol } from './constants.js';
+import {
+  CANCELLED_EXIT, Defaults, ENCODE_FLAGS, ExitCode, Glyph, HELP, IGNORED_ARGS, Limits, PRESETS, PROFILES, SCHEMES_TEXT, type Protocol,
+} from './constants.js';
 import { protocolOf, redactUrl, type EncodeOptions, type RunOptions } from './ffmpeg.js';
 import { paint, safeText, say } from './format.js';
+import { ensureFfmpeg } from './install.js';
 import { parseChoice, parseFile, parseNumber } from './options.js';
-import { checkFfmpeg, checkVideoFile, FFMPEG_MISSING, ffmpegProtocols, push } from './push.js';
+import { checkVideoFile, push } from './push.js';
 import { runWizard } from './wizard.js';
 
 function version(): string {
@@ -14,10 +17,13 @@ function version(): string {
   return pkg.version;
 }
 
-/** Usage errors may echo what the user typed, URL included, so they are redacted like everything else. */
+/**
+ * Usage errors may echo what the user typed, URL included, so they are redacted like everything else. Only the error
+ * and a pointer to --help: the full help after an error buried the actual message.
+ */
 function usageError(message: string): ExitCode {
   say(Glyph.fail, 'red', safeText(redactUrl(message)));
-  console.error(`\n${paint('dim', HELP)}`);
+  console.error(paint('dim', '  Run "pushlive --help" for every option, or just "pushlive" to be asked step by step.'));
   return ExitCode.Usage;
 }
 
@@ -81,21 +87,13 @@ async function main(argv: string[]): Promise<number> {
   let options: RunOptions;
   let protocol: Protocol;
   const [url, ...extra] = positionals;
+  const io = { input: process.stdin, output: process.stderr };
+  const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY);
 
-  if (!url && argv.length === 0 && process.stdin.isTTY && process.stderr.isTTY) {
-    // Just `pushlive` in a terminal: ask for everything.
-    const protocols = ffmpegProtocols();
-    if (protocols === null) {
-      say(Glyph.fail, 'red', FFMPEG_MISSING);
-      return ExitCode.Failed;
-    }
-    try {
-      ({ options, protocol } = await runWizard({ input: process.stdin, output: process.stderr }, protocols));
-    } catch (err) {
-      if (!(err instanceof Cancelled)) throw err;
-      process.stderr.write(`\n${paint('dim', 'Cancelled.')}\n`);
-      return CANCELLED_EXIT;
-    }
+  if (!url && argv.length === 0 && interactive) {
+    // Just `pushlive` in a terminal: make sure there is an ffmpeg at all, then ask for everything.
+    if ((await ensureFfmpeg(io, interactive)) === null) return ExitCode.Failed;
+    ({ options, protocol } = await runWizard(io));
   } else {
     if (!url) return usageError('Missing the URL to push to. Run pushlive on its own to be asked for everything.');
     if (extra.length) return usageError(`Unexpected argument: ${extra[0]}  (put the URL in quotes if it has ? or &)`);
@@ -116,7 +114,9 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
-  const problem = checkFfmpeg(protocol) ?? (options.file ? checkVideoFile(options.file) : null);
+  // Homebrew's standard ffmpeg can't send SRT: this offers to install one that can, then carries on.
+  if ((await ensureFfmpeg(io, interactive, protocol)) === null) return ExitCode.Failed;
+  const problem = options.file ? checkVideoFile(options.file) : null;
   if (problem) {
     say(Glyph.fail, 'red', problem);
     return ExitCode.Failed;
@@ -125,4 +125,9 @@ async function main(argv: string[]): Promise<number> {
   return push(options, protocol, version());
 }
 
-process.exitCode = await main(process.argv.slice(2));
+const args = process.argv.slice(2).filter((arg) => !(IGNORED_ARGS as readonly string[]).includes(arg));
+process.exitCode = await main(args).catch((err: unknown) => {
+  if (!(err instanceof Cancelled)) throw err;
+  process.stderr.write(`\n${paint('dim', 'Cancelled.')}\n`);
+  return CANCELLED_EXIT;
+});

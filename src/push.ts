@@ -6,7 +6,6 @@ import {
   ExitCode,
   FFMPEG,
   Glyph,
-  INSTALL_HINT,
   LOG_EVERY_REPORTS,
   MUXER_LABEL,
   NO_BFRAMES_PROFILE,
@@ -16,15 +15,13 @@ import {
   SPARK_SAMPLES,
   type Protocol,
 } from './constants.js';
-import { buildFfmpegArgs, canSend, createProgressParser, redactUrl, widthFor, type Progress, type RunOptions } from './ffmpeg.js';
+import { buildFfmpegArgs, createProgressParser, redactUrl, widthFor, type Progress, type RunOptions } from './ffmpeg.js';
 import { card, formatDuration, paint, safeText, say, sparkline } from './format.js';
 import { readMachine, slowCause, slowTip } from './slow.js';
 
 const ERROR_TAIL_LINES = 2;
 const STDERR_KEEP_CHARS = 4000;
 const FFMPEG_LOG_PREFIX = /^(\[[^\]]*\]\s*)+/;
-export const FFMPEG_MISSING = `ffmpeg is not installed. ${INSTALL_HINT}`;
-
 type RunResult = { code: number | null; reason: string; connected: boolean; liveMs: number };
 /** Shared across connection attempts so the falling-behind tip is shown once per session. */
 type Session = { slowTipShown: boolean; preset: string; targetKbps: number };
@@ -35,14 +32,6 @@ export function ffmpegProtocols(): string | null {
   return result.error ? null : result.stdout;
 }
 
-/** Called by cli before pushing. Returns what is wrong, or null when ffmpeg can send this protocol. */
-export function checkFfmpeg(protocol: Protocol, protocols = ffmpegProtocols()): string | null {
-  if (protocols === null) return FFMPEG_MISSING;
-  if (!canSend(protocols, protocol.needs)) {
-    return `Your ffmpeg can't send ${protocol.label} (it has no "${protocol.needs}" output). ${INSTALL_HINT}`;
-  }
-  return null;
-}
 
 /** Called by cli for --file. Decodes one frame so a bad file fails now, not as a "connection" problem later. */
 export function checkVideoFile(file: string): string | null {

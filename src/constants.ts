@@ -97,9 +97,11 @@ const SRT: Protocol = {
   label: 'SRT', muxer: 'mpegts', needs: 'srt', connected: true,
   urlDefaults: { latency: '400000', connect_timeout: '8000', pkt_size: '1316' }, extraArgs: [],
 };
-const rtmp = (needs: string): Protocol => ({ label: 'RTMP', muxer: 'flv', needs, connected: true, urlDefaults: {}, extraArgs: [] });
-const rtsp = (needs: string): Protocol => ({
-  label: 'RTSP', muxer: 'rtsp', needs, connected: true, urlDefaults: {}, extraArgs: ['-rtsp_transport', 'tcp'],
+const rtmp = (scheme: string): Protocol => ({
+  label: scheme.toUpperCase(), muxer: 'flv', needs: scheme, connected: true, urlDefaults: {}, extraArgs: [],
+});
+const rtsp = (label: string, needs: string): Protocol => ({
+  label, muxer: 'rtsp', needs, connected: true, urlDefaults: {}, extraArgs: ['-rtsp_transport', 'tcp'],
 });
 
 /** Every URL scheme pushlive can send to, keyed by scheme. */
@@ -109,8 +111,8 @@ export const PROTOCOLS: Readonly<Record<string, Protocol>> = {
   rtmps: rtmp('rtmps'),
   rtmpt: rtmp('rtmpt'),
   rtmpts: rtmp('rtmpts'),
-  rtsp: rtsp('tcp'),
-  rtsps: rtsp('tls'),
+  rtsp: rtsp('RTSP', 'tcp'),
+  rtsps: rtsp('RTSPS', 'tls'),
   tcp: { label: 'TCP', muxer: 'mpegts', needs: 'tcp', connected: true, urlDefaults: {}, extraArgs: [] },
   udp: { label: 'UDP', muxer: 'mpegts', needs: 'udp', connected: false, urlDefaults: { pkt_size: '1316' }, extraArgs: [] },
   rtp: { label: 'RTP', muxer: 'rtp_mpegts', needs: 'rtp', connected: false, urlDefaults: { pkt_size: '1316' }, extraArgs: [] },
@@ -181,7 +183,24 @@ export const SlowCheck = {
 } as const;
 export const REDACTED = '***';
 export const FFMPEG = 'ffmpeg';
-export const INSTALL_HINT = 'Install it with Homebrew:  brew install ffmpeg   (https://brew.sh)';
+/**
+ * Homebrew's standard `ffmpeg` formula is built without libsrt (and librist), so it can't send SRT. The
+ * homebrew-ffmpeg tap builds the same ffmpeg with them; it compiles from source, so it takes a few minutes.
+ */
+export const FFMPEG_TAP = 'homebrew-ffmpeg/ffmpeg';
+export const FFMPEG_TAP_FORMULA = 'homebrew-ffmpeg/ffmpeg/ffmpeg';
+export const FFMPEG_BUILD_OPTIONS: Readonly<Record<string, readonly string[]>> = {
+  srt: ['--with-srt'],
+  rist: ['--with-srt', '--with-librist'],
+};
+/** Where Homebrew lives when it isn't on PATH yet (Apple silicon, then Intel). */
+export const BREW_PATHS = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'] as const;
+export const HOMEBREW_INSTALL = '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
+/**
+ * Flags meant for tools around npx, not for pushlive. On a Mac without Safe-chain, npx passes Safe-chain's flag on to
+ * pushlive; dropping it lets one command work on every Mac.
+ */
+export const IGNORED_ARGS = ['--safe-chain-skip-minimum-package-age'] as const;
 
 export const SCHEMES_TEXT = Object.keys(PROTOCOLS).map((s) => `${s}://`).join(' ');
 
@@ -215,4 +234,4 @@ Tips
   Put the URL in quotes. Protocol settings (streamid, passphrase, latency, stream key) go in the URL.
   Supported: ${SCHEMES_TEXT}
   If the link drops, Pushlive reconnects by itself. Passwords and stream keys are shown as ***.
-  Needs ffmpeg. ${INSTALL_HINT}`;
+  Needs ffmpeg; if it is missing or can't send SRT, pushlive offers to install one with Homebrew.`;

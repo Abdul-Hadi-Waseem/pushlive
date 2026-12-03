@@ -1,6 +1,6 @@
 import { askText, choose, listVideos, tilde, type Choice, type Io } from './ask.js';
 import { Defaults, ENCODE_FLAGS, Limits, Menu, NO_BFRAMES_PROFILE, PRESETS, PROFILES, PROTOCOLS, type Protocol } from './constants.js';
-import { canSend, DEFAULT_ENCODE, protocolOf, redactUrl, schemeOf, withDefaults, type EncodeOptions, type RunOptions } from './ffmpeg.js';
+import { DEFAULT_ENCODE, protocolOf, redactUrl, schemeOf, withDefaults, type EncodeOptions, type RunOptions } from './ffmpeg.js';
 import { paint } from './format.js';
 import { parseChoice, parseFile, parseNumber, type Bounds } from './options.js';
 
@@ -18,12 +18,13 @@ const PROTOCOL_HINT: Record<string, string> = {
 
 /**
  * Called by cli when pushlive runs with no URL in a terminal. Asks only what applies: SRT latency and stream ID for SRT,
- * the stream key for RTMP, loop-or-once for a file, B-frames unless the profile is baseline.
+ * the stream key for RTMP, loop-or-once for a file, B-frames unless the profile is baseline. Whether ffmpeg can send
+ * the chosen protocol is checked afterwards by cli, which offers to install one that can.
  */
-export async function runWizard(io: Io, ffmpegProtocols: string): Promise<{ options: RunOptions; protocol: Protocol }> {
+export async function runWizard(io: Io): Promise<{ options: RunOptions; protocol: Protocol }> {
   io.output.write(`\n  ${paint('bold', 'Pushlive')} ${paint('dim', 'asks a few questions. Enter keeps the default each time.')}\n\n`);
 
-  const url = await askUrl(io, ffmpegProtocols);
+  const url = await askUrl(io);
   const protocol = protocolOf(url);
   if (!protocol) throw new Error(`Unsupported URL: ${redactUrl(url)}`);
 
@@ -71,27 +72,33 @@ export async function runWizard(io: Io, ffmpegProtocols: string): Promise<{ opti
   return { options, protocol };
 }
 
-/** The URL, plus the settings that belong to its protocol. */
-async function askUrl(io: Io, ffmpegProtocols: string): Promise<string> {
-  const available = Menu.protocols.filter((s) => {
-    const p = PROTOCOLS[s];
-    return p && canSend(ffmpegProtocols, p.needs);
-  });
-  const picked = await choose<string>(
-    io,
-    'Protocol',
-    available.map((s) => ({
-      label: `${PROTOCOLS[s]?.label.padEnd(6)} ${paint('dim', PROTOCOL_HINT[s] ?? '')}`,
-      summary: PROTOCOLS[s]?.label,
-      value: s,
-    })),
-    0,
-    (text) => checkUrl(text),
-  );
+/**
+ * The URL, plus the settings that belong to its protocol. Most people have a URL to paste, so that comes first and the
+ * protocol is read from it; an empty answer opens the protocol menu instead.
+ */
+async function askUrl(io: Io): Promise<string> {
   const isRtmp = (s: string | undefined) => s === 'rtmp' || s === 'rtmps';
-  let url = picked.how === 'custom'
-    ? picked.value
-    : await askText(io, `  ${isRtmp(picked.value) ? 'Server URL' : 'URL'}: `, checkUrl, `${picked.value}://`);
+  const pasted = await askText(
+    io,
+    `  URL to push to ${paint('dim', '(paste it, or press Enter to pick a protocol)')}: `,
+    (text) => (text.trim() === '' ? undefined : checkUrl(text)),
+  );
+  let url = pasted;
+  if (url === undefined) {
+    const scheme = (
+      await choose<string>(
+        io,
+        'Protocol',
+        Menu.protocols.map((s) => ({
+          label: `${(PROTOCOLS[s]?.label ?? s).padEnd(6)} ${paint('dim', PROTOCOL_HINT[s] ?? '')}`,
+          summary: PROTOCOLS[s]?.label,
+          value: s,
+        })),
+        0,
+      )
+    ).value;
+    url = await askText(io, `  ${isRtmp(scheme) ? 'Server URL' : 'URL'}: `, checkUrl, `${scheme}://`);
+  }
   const scheme = schemeOf(url);
 
   if (scheme === 'srt') {
@@ -104,7 +111,8 @@ async function askUrl(io: Io, ffmpegProtocols: string): Promise<string> {
       if (id) url = withDefaults(url, { streamid: id });
     }
   }
-  if (isRtmp(scheme)) {
+  // A pasted rtmp://host/app/key already has its key; only ask when the URL stops at the app.
+  if (isRtmp(scheme) && (pasted === undefined || !/^rtmps?:\/\/[^/]+\/[^/]+\/[^/]+/i.test(url))) {
     const key = await askText(io, `  Stream key ${paint('dim', '(Enter = none, or it is already in the URL)')}: `, (t) => t.trim());
     if (key) url = `${url.replace(/\/+$/, '')}/${key}`;
   }

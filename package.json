@@ -1,6 +1,6 @@
 {
   "name": "pushlive",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Push a live test stream to any SRT, RTMP, RTSP, RTP, UDP or TCP URL from your Mac. One command, no files needed.",
   "keywords": [
     "srt",
@@ -40,7 +40,7 @@
     "darwin"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=20"
   },
   "scripts": {
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",

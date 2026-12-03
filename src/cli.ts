@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { Defaults, ExitCode, Glyph, HELP, Limits, PRESETS, SCHEMES_TEXT } from './constants.js';
-import { protocolOf, redactUrl } from './ffmpeg.js';
+import { Cancelled } from './ask.js';
+import { CANCELLED_EXIT, Defaults, ENCODE_FLAGS, ExitCode, Glyph, HELP, Limits, PRESETS, PROFILES, SCHEMES_TEXT, type Protocol } from './constants.js';
+import { protocolOf, redactUrl, type EncodeOptions, type RunOptions } from './ffmpeg.js';
 import { paint, safeText, say } from './format.js';
-import { checkFfmpeg, checkVideoFile, push } from './push.js';
-
-/** Plain positive decimal only: Number() would also accept `0x50` or `1e3`. */
-const POSITIVE_NUMBER = /^\d+(\.\d+)?$/;
+import { parseChoice, parseFile, parseNumber } from './options.js';
+import { checkFfmpeg, checkVideoFile, FFMPEG_MISSING, ffmpegProtocols, push } from './push.js';
+import { runWizard } from './wizard.js';
 
 function version(): string {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
@@ -21,16 +21,35 @@ function usageError(message: string): ExitCode {
   return ExitCode.Usage;
 }
 
-function positive(name: string, raw: string | undefined, max: number, integer = true): number | undefined {
-  if (raw === undefined) return undefined;
-  const value = Number(raw);
-  if (!POSITIVE_NUMBER.test(raw) || value <= 0 || value > max || (integer && !Number.isInteger(value))) {
-    throw new Error(`--${name} must be a ${integer ? 'whole number' : 'number'} from 1 to ${max}, got "${raw}"`);
-  }
-  return value;
+/** The encode settings from flags; each one missing falls back to its default. Throws a usage message. */
+function encodeFromFlags(values: Record<string, string | boolean | undefined>): EncodeOptions {
+  const text = (key: keyof EncodeOptions) => {
+    const raw = values[ENCODE_FLAGS[key]];
+    return typeof raw === 'string' ? raw : undefined;
+  };
+  const num = (key: Exclude<keyof EncodeOptions, 'preset' | 'profile'>, even = false) => {
+    const raw = text(key);
+    return raw === undefined ? Defaults[key] : parseNumber(`--${ENCODE_FLAGS[key]}`, raw, Limits[key], { even });
+  };
+  const word = <T extends string>(key: 'preset' | 'profile', list: readonly T[], fallback: T) => {
+    const raw = text(key);
+    return raw === undefined ? fallback : parseChoice(`--${ENCODE_FLAGS[key]}`, raw, list);
+  };
+  return {
+    bitrateKbps: num('bitrateKbps'),
+    fps: num('fps'),
+    height: num('height', true),
+    preset: word('preset', PRESETS, Defaults.preset),
+    gopSeconds: num('gopSeconds'),
+    bframes: num('bframes'),
+    refs: num('refs'),
+    profile: word('profile', PROFILES, Defaults.profile),
+    audioKbps: num('audioKbps'),
+    audioRate: num('audioRate'),
+  };
 }
 
-async function main(argv: string[]): Promise<ExitCode> {
+async function main(argv: string[]): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -38,12 +57,9 @@ async function main(argv: string[]): Promise<ExitCode> {
       allowPositionals: true,
       options: {
         file: { type: 'string' },
-        bitrate: { type: 'string' },
-        fps: { type: 'string' },
-        height: { type: 'string' },
-        minutes: { type: 'string' },
-        preset: { type: 'string' },
         once: { type: 'boolean' },
+        minutes: { type: 'string' },
+        ...Object.fromEntries(Object.values(ENCODE_FLAGS).map((flag) => [flag, { type: 'string' as const }])),
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
       },
@@ -62,36 +78,43 @@ async function main(argv: string[]): Promise<ExitCode> {
     return ExitCode.Ok;
   }
 
+  let options: RunOptions;
+  let protocol: Protocol;
   const [url, ...extra] = positionals;
-  if (!url) return usageError('Missing the URL to push to.');
-  if (extra.length) return usageError(`Unexpected argument: ${extra[0]}  (put the URL in quotes if it has ? or &)`);
-  const protocol = protocolOf(url);
-  if (!protocol) return usageError(`Can't push to "${url}". The URL must start with one of: ${SCHEMES_TEXT}`);
-  if (values.file !== undefined && !(existsSync(values.file) && statSync(values.file).isFile())) {
-    return usageError(`File not found: ${values.file}`);
-  }
-  if (values.once && values.file === undefined) return usageError('--once needs --file (the test pattern never ends).');
-  const preset = values.preset ?? Defaults.preset;
-  if (!(PRESETS as readonly string[]).includes(preset)) {
-    return usageError(`--preset must be one of ${PRESETS.join(', ')}, got "${preset}"`);
-  }
 
-  let options;
-  try {
-    options = {
-      url,
-      file: values.file,
-      once: values.once,
-      preset,
-      bitrateKbps: positive('bitrate', values.bitrate, Limits.bitrateKbps) ?? Defaults.bitrateKbps,
-      fps: positive('fps', values.fps, Limits.fps) ?? Defaults.fps,
-      height: positive('height', values.height, Limits.height) ?? Defaults.height,
-      minutes: positive('minutes', values.minutes, Limits.minutes, false),
-    };
-  } catch (err) {
-    return usageError((err as Error).message);
+  if (!url && argv.length === 0 && process.stdin.isTTY && process.stderr.isTTY) {
+    // Just `pushlive` in a terminal: ask for everything.
+    const protocols = ffmpegProtocols();
+    if (protocols === null) {
+      say(Glyph.fail, 'red', FFMPEG_MISSING);
+      return ExitCode.Failed;
+    }
+    try {
+      ({ options, protocol } = await runWizard({ input: process.stdin, output: process.stderr }, protocols));
+    } catch (err) {
+      if (!(err instanceof Cancelled)) throw err;
+      process.stderr.write(`\n${paint('dim', 'Cancelled.')}\n`);
+      return CANCELLED_EXIT;
+    }
+  } else {
+    if (!url) return usageError('Missing the URL to push to. Run pushlive on its own to be asked for everything.');
+    if (extra.length) return usageError(`Unexpected argument: ${extra[0]}  (put the URL in quotes if it has ? or &)`);
+    const found = protocolOf(url);
+    if (!found) return usageError(`Can't push to "${url}". The URL must start with one of: ${SCHEMES_TEXT}`);
+    protocol = found;
+    if (values.once && values.file === undefined) return usageError('--once needs --file (the test pattern never ends).');
+    try {
+      options = {
+        url,
+        file: values.file === undefined ? undefined : parseFile(values.file),
+        once: values.once,
+        minutes: values.minutes === undefined ? undefined : parseNumber('--minutes', values.minutes, Limits.minutes, { integer: false }),
+        ...encodeFromFlags(values),
+      };
+    } catch (err) {
+      return usageError((err as Error).message);
+    }
   }
-  if (options.height % 2) return usageError('--height must be an even number');
 
   const problem = checkFfmpeg(protocol) ?? (options.file ? checkVideoFile(options.file) : null);
   if (problem) {

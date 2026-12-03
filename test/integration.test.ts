@@ -43,7 +43,11 @@ function killAll(...children: (ChildProcess | undefined)[]): void {
 }
 
 test('usage errors exit 2', () => {
+  // No URL and no terminal (a script or pipe): no menus, a usage error instead.
   assert.equal(cli([]).status, 2);
+  assert.equal(cli(['srt://example.test:9000', '--profile', 'extreme']).status, 2);
+  assert.equal(cli(['srt://example.test:9000', '--gop', '0']).status, 2);
+  assert.equal(cli(['srt://example.test:9000', '--audio-rate', '1']).status, 2);
   assert.equal(cli(['http://example.test/live']).status, 2);
   assert.equal(cli(['srt://example.test:9000', '--bitrate', '0x50']).status, 2);
   assert.equal(cli(['srt://example.test:9000', '--minutes', '99999999999999999999']).status, 2);
@@ -71,7 +75,7 @@ test('usage errors never print a passphrase, password or stream key', () => {
 });
 
 test('--help and --version exit 0', () => {
-  assert.match(cli(['--help']).stdout, /^Pushlive: .*\n\nStart here\n  pushlive "srt:\/\/host:port"/);
+  assert.match(cli(['--help']).stdout, /^Pushlive: .*\n\nStart here\n  pushlive {2,}asks you everything/);
   assert.match(cli(['--version']).stdout, /^\d+\.\d+\.\d+/);
 });
 

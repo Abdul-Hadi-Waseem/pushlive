@@ -5,6 +5,7 @@ import {
   buildFfmpegArgs,
   canSend,
   createProgressParser,
+  DEFAULT_ENCODE,
   protocolOf,
   redactUrl,
   widthFor,
@@ -12,7 +13,7 @@ import {
   type Progress,
 } from '../src/ffmpeg.js';
 
-const base = { url: 'srt://example.test:9000', bitrateKbps: 12000, fps: 50, height: 1080, preset: 'medium' };
+const base = { ...DEFAULT_ENCODE, url: 'srt://example.test:9000' };
 const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 
 test('protocolOf knows every supported scheme, case-insensitively, and nothing else', () => {
@@ -119,6 +120,22 @@ test('buildFfmpegArgs picks the muxer, PIDs, extra args and URL defaults from th
   assert.equal(buildFfmpegArgs({ ...base, url: 'rtmp://h/app/key' }).at(-1), 'rtmp://h/app/key');
   assert.match(buildFfmpegArgs({ ...base, url: 'rtsp://h/live' }).join(' '), /-rtsp_transport tcp -f rtsp rtsp:\/\/h\/live$/);
   assert.throws(() => buildFfmpegArgs({ ...base, url: 'http://h/x?token=SECRET' }), (err: Error) => !err.message.includes('SECRET'));
+});
+
+test('buildFfmpegArgs uses every encode setting; baseline forces 0 B-frames', () => {
+  const args = buildFfmpegArgs({
+    ...base, fps: 25, gopSeconds: 2, bframes: 3, refs: 4, profile: 'main', preset: 'veryfast', audioKbps: 192, audioRate: 44100,
+  });
+  assert.equal(after(args, '-g'), '50');
+  assert.equal(after(args, '-keyint_min'), '50');
+  assert.equal(after(args, '-bf'), '3');
+  assert.equal(after(args, '-refs'), '4');
+  assert.equal(after(args, '-profile:v'), 'main');
+  assert.equal(after(args, '-preset'), 'veryfast');
+  assert.equal(after(args, '-b:a'), '192k');
+  assert.equal(after(args, '-ar'), '44100');
+  assert.match(args.join(' '), /sine=frequency=1000:sample_rate=44100/);
+  assert.equal(after(buildFfmpegArgs({ ...base, profile: 'baseline', bframes: 2 }), '-bf'), '0');
 });
 
 test('createProgressParser emits one block per progress= line, across chunk splits', () => {

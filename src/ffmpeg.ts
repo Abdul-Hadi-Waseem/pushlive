@@ -1,16 +1,42 @@
-import { Defaults, PROTOCOLS, REDACTED, SECRET_PARAMS, TS_PIDS, type Protocol } from './constants.js';
+import { Defaults, NO_BFRAMES_PROFILE, PROTOCOLS, REDACTED, SECRET_PARAMS, TS_PIDS, type Protocol } from './constants.js';
 
-export type PushOptions = {
-  url: string;
-  file?: string;
-  /** With `file`: play it once instead of looping. */
-  once?: boolean;
+/** Everything that shapes the encode; the flags and the interactive menus both produce this. */
+export type EncodeOptions = {
   bitrateKbps: number;
   fps: number;
   height: number;
   preset: string;
+  gopSeconds: number;
+  bframes: number;
+  refs: number;
+  profile: string;
+  audioKbps: number;
+  audioRate: number;
+};
+
+export type PushOptions = EncodeOptions & {
+  url: string;
+  file?: string;
+  /** With `file`: play it once instead of looping. */
+  once?: boolean;
   /** Stop after this many seconds; omit to run until stopped. */
   seconds?: number;
+};
+
+/** What push() takes: a whole session, limited by minutes rather than a per-attempt -t. */
+export type RunOptions = Omit<PushOptions, 'seconds'> & { minutes?: number };
+
+export const DEFAULT_ENCODE: EncodeOptions = {
+  bitrateKbps: Defaults.bitrateKbps,
+  fps: Defaults.fps,
+  height: Defaults.height,
+  preset: Defaults.preset,
+  gopSeconds: Defaults.gopSeconds,
+  bframes: Defaults.bframes,
+  refs: Defaults.refs,
+  profile: Defaults.profile,
+  audioKbps: Defaults.audioKbps,
+  audioRate: Defaults.audioRate,
 };
 
 export type Progress = Record<string, string>;
@@ -20,10 +46,15 @@ const USERINFO_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:]*:)[^\s/@]*@/gi;
 /** `rtmp://host/app/KEY`: the last path segment after at least one app segment is the stream key. */
 const RTMP_STREAM_KEY = /(\brtmp[a-z]*:\/\/[^\s/?#]+\/(?:[^\s/?#]+\/)+)[^\s/?#"'|&]+/gi;
 
-/** Called by cli and push. The protocol for a URL, or undefined when pushlive can't send to that scheme. */
+/** The lower-case scheme of a URL with something after `://`, e.g. `srt`; undefined otherwise. */
+export function schemeOf(url: string): string | undefined {
+  return URL_PATTERN.exec(url)?.[1]?.toLowerCase();
+}
+
+/** Called by cli, push and the menus. The protocol for a URL, or undefined when pushlive can't send to that scheme. */
 export function protocolOf(url: string): Protocol | undefined {
-  const match = URL_PATTERN.exec(url);
-  return match?.[1] ? PROTOCOLS[match[1].toLowerCase()] : undefined;
+  const scheme = schemeOf(url);
+  return scheme ? PROTOCOLS[scheme] : undefined;
 }
 
 /**
@@ -62,12 +93,13 @@ export function widthFor(height: number): number {
 export function buildFfmpegArgs(o: PushOptions): string[] {
   const protocol = protocolOf(o.url);
   if (!protocol) throw new Error(`Unsupported URL: ${redactUrl(o.url)}`);
-  const gop = String(o.fps * Defaults.gopSeconds);
+  const gop = String(o.fps * o.gopSeconds);
+  const bframes = o.profile === NO_BFRAMES_PROFILE ? 0 : o.bframes;
   const input = o.file
     ? ['-re', ...(o.once ? [] : ['-stream_loop', '-1']), '-i', o.file, '-map', '0:v:0', '-map', '0:a:0?']
     : [
         '-re', '-f', 'lavfi', '-i', `testsrc2=size=${widthFor(o.height)}x${o.height}:rate=${o.fps}`,
-        '-re', '-f', 'lavfi', '-i', `sine=frequency=${Defaults.toneHz}:sample_rate=${Defaults.audioRate}`,
+        '-re', '-f', 'lavfi', '-i', `sine=frequency=${Defaults.toneHz}:sample_rate=${o.audioRate}`,
         '-map', '0:v:0', '-map', '1:a:0',
       ];
   const pids = protocol.muxer === 'mpegts' || protocol.muxer === 'rtp_mpegts'
@@ -77,10 +109,10 @@ export function buildFfmpegArgs(o: PushOptions): string[] {
     '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-stats_period', '1',
     ...input,
     '-vf', `scale=-2:${o.height},fps=${o.fps},format=yuv420p`,
-    '-c:v', 'libx264', '-preset', o.preset, '-profile:v', 'high',
+    '-c:v', 'libx264', '-preset', o.preset, '-profile:v', o.profile,
     '-b:v', `${o.bitrateKbps}k`, '-maxrate', `${o.bitrateKbps}k`, '-bufsize', `${o.bitrateKbps * 2}k`,
-    '-g', gop, '-keyint_min', gop, '-sc_threshold', '0', '-bf', '1', '-refs', '3',
-    '-c:a', 'aac', '-b:a', `${Defaults.audioKbps}k`, '-ar', String(Defaults.audioRate), '-ac', '2',
+    '-g', gop, '-keyint_min', gop, '-sc_threshold', '0', '-bf', String(bframes), '-refs', String(o.refs),
+    '-c:a', 'aac', '-b:a', `${o.audioKbps}k`, '-ar', String(o.audioRate), '-ac', '2',
     ...(o.seconds ? ['-t', String(o.seconds)] : []),
     ...pids,
     ...protocol.extraArgs,

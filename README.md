@@ -8,8 +8,29 @@ link drops, and stops cleanly when you press Ctrl+C.
 
 ```
 brew install ffmpeg
-npx pushlive "srt://host:port"
+npx pushlive
 ```
+
+## Just run `pushlive`
+
+Run it with no URL and it asks you everything, one menu at a time. Use the arrow keys (or j/k, or a number) to pick,
+Enter to accept, and `c` to type your own value. The default is always pre-selected, so Enter all the way through
+pushes with sensible settings.
+
+```
+? Protocol (↑/↓ move · Enter select · c custom)
+  ❯ SRT    srt://host:port  (default)
+    RTMP   rtmp://host/app + stream key
+    RTMPS  rtmps://host/app + stream key
+    RTSP   rtsp://host:port/path
+    …
+    ✎ Custom…
+```
+
+It only asks what applies: SRT latency and stream ID for SRT, the stream key for RTMP, loop-or-once only for a video
+file, B-frames only when the profile allows them. Then the source (a test pattern or one of your newest videos from
+this folder, ~/Movies or ~/Downloads), how long to run, and every video and audio setting. At the end it prints the
+same push as one command, so you can run it again without the questions or send it to someone.
 
 ## What you see
 
@@ -19,7 +40,8 @@ npx pushlive "srt://host:port"
   Target    rtmp://live.example.com/app/***
   Protocol  RTMP · FLV
   Source    Test pattern with a 1 kHz tone
-  Video     1920×1080 · 50 fps · H.264 (x264 medium) · 12 Mbps · keyframe every 4 s
+  Video     1920×1080 · 50 fps · H.264 · 12 Mbps · keyframe every 4 s
+  Encoder   x264 medium · high profile · 1 B-frame · 3 ref frames
   Audio     AAC · 128 kbps · 48 kHz stereo
   Runs      until you press Ctrl+C
 
@@ -60,6 +82,12 @@ pushlive "srt://host:port" --file video.mp4   loop your own video instead
 | `--fps <n>` | frames per second | `50` |
 | `--height <px>` | picture height; the width follows | `1080` |
 | `--preset <name>` | x264 speed, `ultrafast` … `veryslow`; faster is lighter on your Mac, softer on screen | `medium` |
+| `--gop <seconds>` | a keyframe every n seconds | `4` |
+| `--bframes <n>` | B-frames (always 0 with the baseline profile) | `1` |
+| `--refs <n>` | reference frames | `3` |
+| `--profile <name>` | H.264 profile: `baseline`, `main`, `high` | `high` |
+| `--audio-bitrate <kbps>` | AAC bitrate | `128` |
+| `--audio-rate <hz>` | audio sample rate | `48000` |
 
 **Protocol settings go in the URL**, exactly as the receiver gave them to you: an SRT `streamid`, `passphrase` or
 `latency`, an RTMP stream key, an RTSP login, and so on. Put the URL in quotes so your shell leaves `?` and `&`

@@ -9,29 +9,35 @@ import {
   INSTALL_HINT,
   LOG_EVERY_REPORTS,
   MUXER_LABEL,
+  NO_BFRAMES_PROFILE,
   Reconnect,
   SLOW_SPEED,
   SLOW_TIP_AFTER,
   SPARK_SAMPLES,
   type Protocol,
 } from './constants.js';
-import { buildFfmpegArgs, canSend, createProgressParser, protocolOf, redactUrl, widthFor, type Progress, type PushOptions } from './ffmpeg.js';
+import { buildFfmpegArgs, canSend, createProgressParser, redactUrl, widthFor, type Progress, type RunOptions } from './ffmpeg.js';
 import { card, formatDuration, paint, safeText, say, sparkline } from './format.js';
 
 const ERROR_TAIL_LINES = 2;
 const STDERR_KEEP_CHARS = 4000;
 const FFMPEG_LOG_PREFIX = /^(\[[^\]]*\]\s*)+/;
+export const FFMPEG_MISSING = `ffmpeg is not installed. ${INSTALL_HINT}`;
 
-type RunOptions = Omit<PushOptions, 'seconds'> & { minutes?: number };
 type RunResult = { code: number | null; reason: string; connected: boolean; liveMs: number };
 /** Shared across connection attempts so the slow-machine tip is shown once per session. */
 type Session = { slowTipShown: boolean };
 
-/** Called by cli before pushing. Returns what is wrong, or null when ffmpeg can send this protocol. */
-export function checkFfmpeg(protocol: Protocol): string | null {
+/** `ffmpeg -protocols` output, or null when ffmpeg isn't installed. */
+export function ffmpegProtocols(): string | null {
   const result = spawnSync(FFMPEG, ['-hide_banner', '-protocols'], { encoding: 'utf8' });
-  if (result.error) return `ffmpeg is not installed. ${INSTALL_HINT}`;
-  if (!canSend(result.stdout, protocol.needs)) {
+  return result.error ? null : result.stdout;
+}
+
+/** Called by cli before pushing. Returns what is wrong, or null when ffmpeg can send this protocol. */
+export function checkFfmpeg(protocol: Protocol, protocols = ffmpegProtocols()): string | null {
+  if (protocols === null) return FFMPEG_MISSING;
+  if (!canSend(protocols, protocol.needs)) {
     return `Your ffmpeg can't send ${protocol.label} (it has no "${protocol.needs}" output). ${INSTALL_HINT}`;
   }
   return null;
@@ -142,8 +148,9 @@ function printHeader(o: RunOptions, protocol: Protocol, version: string): void {
       ['Source', o.file
         ? safeText(basename(o.file)) + paint('dim', o.once ? ' (played once)' : ' (looped)')
         : `Test pattern with a ${Defaults.toneHz / 1000} kHz tone`],
-      ['Video', [size, `${o.fps} fps`, `H.264 (x264 ${o.preset})`, `${o.bitrateKbps / 1000} Mbps`, `keyframe every ${Defaults.gopSeconds} s`].join(d)],
-      ['Audio', ['AAC', `${Defaults.audioKbps} kbps`, `${Defaults.audioRate / 1000} kHz stereo`].join(d)],
+      ['Video', [size, `${o.fps} fps`, 'H.264', `${o.bitrateKbps / 1000} Mbps`, `keyframe every ${o.gopSeconds} s`].join(d)],
+      ['Encoder', [`x264 ${o.preset}`, `${o.profile} profile`, plural(o.profile === NO_BFRAMES_PROFILE ? 0 : o.bframes, 'B-frame'), plural(o.refs, 'ref frame')].join(d)],
+      ['Audio', ['AAC', `${o.audioKbps} kbps`, `${o.audioRate / 1000} kHz stereo`].join(d)],
       ['Runs', o.minutes ? `for ${plural(o.minutes, 'minute')}` : `until you press ${paint('bold', 'Ctrl+C')}`],
     ]),
   );

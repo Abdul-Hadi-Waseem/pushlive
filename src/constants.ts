@@ -10,25 +10,72 @@ export const Defaults = {
   fps: 50,
   height: 1080,
   gopSeconds: 4,
+  bframes: 1,
+  refs: 3,
+  profile: 'high',
   audioKbps: 128,
   audioRate: 48000,
   toneHz: 1000,
   /** Sharper than veryfast + zerolatency at the same bitrate; `--preset veryfast` if a Mac can't keep up. */
   preset: 'medium',
+  srtLatencyMs: 400,
 } as const;
 
 /** x264 presets, fastest first. */
 export const PRESETS = ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow'] as const;
+export const PROFILES = ['baseline', 'main', 'high'] as const;
+/** H.264 baseline has no B-frames. */
+export const NO_BFRAMES_PROFILE = 'baseline';
+
+/** The choices each interactive menu offers before its Custom… row. */
+export const Menu = {
+  protocols: ['srt', 'rtmp', 'rtmps', 'rtsp', 'rtp', 'udp', 'tcp', 'rist'],
+  srtLatencyMs: [120, 200, 400, 800, 1200],
+  minutes: [5, 15, 30, 60],
+  fps: [25, 30, 50, 60],
+  height: [720, 1080, 1440, 2160],
+  bitrateKbps: [4500, 6000, 8000, 10500, 12000, 15000],
+  gopSeconds: [1, 2, 4],
+  bframes: [0, 1, 2, 3],
+  refs: [1, 2, 3, 4],
+  audioKbps: [96, 128, 192, 256],
+  audioRate: [44100, 48000],
+} as const;
+
+/** The flag for each encode setting; cli parses them and the menus print them back as a reusable command. */
+export const ENCODE_FLAGS = {
+  bitrateKbps: 'bitrate',
+  fps: 'fps',
+  height: 'height',
+  preset: 'preset',
+  gopSeconds: 'gop',
+  bframes: 'bframes',
+  refs: 'refs',
+  profile: 'profile',
+  audioKbps: 'audio-bitrate',
+  audioRate: 'audio-rate',
+} as const;
+
+/** Where the Source menu looks for videos (relative to home; `.` is the current folder), newest first. */
+export const VIDEO_DIRS = ['.', 'Movies', 'Downloads'] as const;
+export const VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.mov', '.ts', '.webm', '.flv', '.m4v'] as const;
+export const MAX_LISTED_VIDEOS = 9;
 
 /** MPEG-TS PIDs pinned for video and audio, so receivers configured for 256/257 always match. */
 export const TS_PIDS = { video: 256, audio: 257 } as const;
 
-/** Upper bounds for the number options, so ffmpeg never sees a value it rejects (e.g. `-t 6e+21`). */
+/** Bounds for the number options, so ffmpeg never sees a value it rejects (e.g. `-t 6e+21`). */
 export const Limits = {
-  bitrateKbps: 100_000,
-  fps: 120,
-  height: 4320,
-  minutes: 10_080,
+  bitrateKbps: { min: 1, max: 100_000 },
+  fps: { min: 1, max: 120 },
+  height: { min: 2, max: 4320 },
+  minutes: { min: 0.01, max: 10_080 },
+  gopSeconds: { min: 1, max: 20 },
+  bframes: { min: 0, max: 16 },
+  refs: { min: 1, max: 16 },
+  audioKbps: { min: 32, max: 512 },
+  audioRate: { min: 8000, max: 96_000 },
+  srtLatencyMs: { min: 20, max: 10_000 },
 } as const;
 
 export type Protocol = {
@@ -89,13 +136,22 @@ export const ANSI = {
   cyan: '\x1b[36m',
   reset: '\x1b[0m',
   clearLine: '\x1b[K',
+  clearWholeLine: '\x1b[2K',
+  hideCursor: '\x1b[?25l',
+  showCursor: '\x1b[?25h',
 } as const;
+
+/** Exit code for Ctrl+C in the menus, as shells report it (128 + SIGINT). */
+export const CANCELLED_EXIT = 130;
 
 export const Glyph = {
   logo: '◉',
   live: '●',
   waiting: '◌',
   ok: '✓',
+  picked: '✔',
+  pointer: '❯',
+  custom: '✎',
   fail: '✗',
   retry: '↻',
   stop: '■',
@@ -125,21 +181,28 @@ export const SCHEMES_TEXT = Object.keys(PROTOCOLS).map((s) => `${s}://`).join(' 
 export const HELP = `Pushlive: push a live test stream to an SRT, RTMP, RTSP, RTP, UDP or TCP URL.
 
 Start here
+  pushlive                                      asks you everything, one menu at a time
   pushlive "srt://host:port"                    send a test pattern until you press Ctrl+C
   pushlive "rtmp://host/app/streamkey"          the same over RTMP
   pushlive "srt://host:port" --minutes 30       stop by itself after 30 minutes
   pushlive "srt://host:port" --file video.mp4   loop your own video instead
 
 Options
-  --file <path>       loop this video instead of the test pattern
-  --once              with --file: play it once instead of looping
-  --minutes <n>       stop after n minutes (default: run until Ctrl+C)
-  --bitrate <kbps>    video bitrate (default ${Defaults.bitrateKbps})
-  --fps <n>           frames per second (default ${Defaults.fps})
-  --height <px>       picture height; width follows the video (default ${Defaults.height})
-  --preset <name>     x264 speed: ${PRESETS.join(', ')} (default ${Defaults.preset})
-  -h, --help          show this help
-  -v, --version       show the version
+  --file <path>          loop this video instead of the test pattern
+  --once                 with --file: play it once instead of looping
+  --minutes <n>          stop after n minutes (default: run until Ctrl+C)
+  --bitrate <kbps>       video bitrate (default ${Defaults.bitrateKbps})
+  --fps <n>              frames per second (default ${Defaults.fps})
+  --height <px>          picture height; width follows the video (default ${Defaults.height})
+  --preset <name>        x264 speed: ${PRESETS.join(', ')} (default ${Defaults.preset})
+  --gop <seconds>        a keyframe every n seconds (default ${Defaults.gopSeconds})
+  --bframes <n>          B-frames (default ${Defaults.bframes}; always 0 with the baseline profile)
+  --refs <n>             reference frames (default ${Defaults.refs})
+  --profile <name>       H.264 profile: ${PROFILES.join(', ')} (default ${Defaults.profile})
+  --audio-bitrate <kbps> AAC bitrate (default ${Defaults.audioKbps})
+  --audio-rate <hz>      audio sample rate (default ${Defaults.audioRate})
+  -h, --help             show this help
+  -v, --version          show the version
 
 Tips
   Put the URL in quotes. Protocol settings (streamid, passphrase, latency, stream key) go in the URL.

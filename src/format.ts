@@ -2,11 +2,36 @@ import { ANSI, Glyph, UNSAFE_TEXT_PATTERN } from './constants.js';
 
 type Style = Exclude<keyof typeof ANSI, 'reset' | 'clearLine'>;
 
-/** All output goes to stderr, so colour follows stderr. */
+/** All human output goes to stderr, so colour follows stderr. */
 const useColor = Boolean(process.stderr.isTTY) && !process.env.NO_COLOR;
+const SGR = /\x1b\[[0-9;]*m/g;
+
+/**
+ * --json: for scripts and AI assistants. Every message becomes one JSON object per line on stdout
+ * (`{"event":"connected",…}`), and nothing else is printed.
+ */
+let jsonMode = false;
+
+export function setJsonMode(on: boolean): void {
+  jsonMode = on;
+}
+
+export function isJsonMode(): boolean {
+  return jsonMode;
+}
+
+/** One machine-readable event (only in --json mode). */
+export function emit(event: string, data: Record<string, unknown> = {}): void {
+  if (jsonMode) process.stdout.write(`${JSON.stringify({ event, time: new Date().toISOString(), ...data })}\n`);
+}
+
+/** A line for people (stderr); dropped in --json mode, where `emit` carries the facts instead. */
+export function human(text: string): void {
+  if (!jsonMode) console.error(text);
+}
 
 export function paint(style: Style, text: string): string {
-  return useColor ? `${ANSI[style]}${text}${ANSI.reset}` : text;
+  return useColor && !jsonMode ? `${ANSI[style]}${text}${ANSI.reset}` : text;
 }
 
 /** Strips control characters and escape sequences from text we didn't write (URLs, ffmpeg messages). */
@@ -33,6 +58,8 @@ export function card(rows: [string, string][]): string {
   return rows.map(([label, value]) => `  ${paint('dim', label.padEnd(width))}  ${value}`).join('\n');
 }
 
+/** A status line for people; in --json mode a `{"event":"log","level":…,"text":…}` event instead. */
 export function say(glyph: string, style: Style, text: string): void {
-  console.error(`${paint(style, glyph)} ${text}`);
+  if (jsonMode) emit('log', { level: style === 'red' ? 'error' : style === 'yellow' ? 'warning' : 'info', text: text.replace(SGR, '') });
+  else console.error(`${paint(style, glyph)} ${text}`);
 }

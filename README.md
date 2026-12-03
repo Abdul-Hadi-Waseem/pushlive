@@ -10,9 +10,38 @@ link drops, and stops cleanly when you press Ctrl+C.
 npx pushlive
 ```
 
-Pushlive needs ffmpeg. If yours is missing, or can't send SRT (Homebrew's standard `brew install ffmpeg` can't),
-Pushlive offers to install one that can, with Homebrew, and then carries on. That build compiles from source, so it
-takes a few minutes the first time.
+Pushlive needs ffmpeg, and works with whichever one you have: it checks every ffmpeg on your Mac (all of PATH,
+Homebrew, MacPorts) and uses one that can send your protocol. If none can (Homebrew's standard
+`brew install ffmpeg`, for one, has no SRT), it offers to download a ready-made ffmpeg with SRT into `~/.pushlive`
+(about 30 MB, checked against a pinned SHA256; nothing else on your Mac is changed), or to build one with Homebrew.
+
+Or ask your AI assistant: *"Install pushlive and push SRT to srt://host:port"*. See below.
+
+## For AI assistants
+
+This section is for AI coding assistants (Claude Code, Cursor, Codex and others) asked to push a stream with
+Pushlive. Run it without questions and read its JSON output:
+
+```
+npx -y pushlive "<URL>" --yes --json --minutes 10
+```
+
+- **`<URL>`** is the URL the user gave, in quotes, exactly as given: `srt://…`, `rtmp://…/app/key`, `rtsp://…`,
+  `rtp://…`, `udp://…` or `tcp://…`. The protocol comes from the URL.
+- **`--yes`** never asks anything. If no ffmpeg on the Mac can send the protocol, Pushlive downloads a checked,
+  ready-made one into `~/.pushlive` and carries on.
+- **`--json`** prints one JSON object per line on stdout and nothing else: `start`, `ffmpeg`, `connecting`,
+  `connected`, `status` (every 10 s: `live_s`, `fps`, `mbps`, `speed`, `dropped`), `slow` (with `cause`: `network` or
+  `cpu`, and a `message`), `disconnected`, `retry`, and always a final `end` with `result` (`done`, `stopped` or
+  `failed`), `exit_code` and `reason`. Secrets (passphrase, stream key, password) appear as `***`.
+- **Always give `--minutes`**, or run it in the background: without it Pushlive streams until stopped. To stop it,
+  send SIGINT (like Ctrl+C); it ends with `{"event":"end","result":"stopped",…}`.
+- **Exit codes:** `0` finished or stopped, `1` failed (gave up, no usable ffmpeg, bad video file), `2` bad command.
+- **Tell the user what happened:** confirm `connected` and one healthy `status` (`speed` about 1.0). If a `slow` event
+  says `network`, the user's upload is too slow for the bitrate: suggest `--bitrate 4000` or fewer streams. If it
+  says `cpu`, suggest `--preset veryfast`.
+- **Other settings** are flags too: `--file <video>`, `--bitrate <kbps>`, `--fps`, `--height`, `--preset`; see
+  `npx -y pushlive --help`. `npx -y pushlive --doctor` shows which ffmpeg it would use.
 
 ## Just run `pushlive`
 
@@ -93,6 +122,10 @@ pushlive "srt://host:port" --file video.mp4   loop your own video instead
 | `--profile <name>` | H.264 profile: `baseline`, `main`, `high` | `high` |
 | `--audio-bitrate <kbps>` | AAC bitrate | `128` |
 | `--audio-rate <hz>` | audio sample rate | `48000` |
+| `-y`, `--yes` | never ask; download a ready-made ffmpeg if none here can send the protocol | ask |
+| `--json` | one JSON event per line on stdout (see "For AI assistants") | off |
+| `--ffmpeg <path>` | use exactly this ffmpeg (or set `PUSHLIVE_FFMPEG`) | best one found |
+| `--doctor` | list every ffmpeg on this Mac and what each can send | |
 
 **Protocol settings go in the URL**, exactly as the receiver gave them to you: an SRT `streamid`, `passphrase` or
 `latency`, an RTMP stream key, an RTSP login, and so on. Put the URL in quotes so your shell leaves `?` and `&`
@@ -122,10 +155,12 @@ pushlive "srt://host:port" --minutes 5 && echo "pushed for 5 minutes"
 
 ## Troubleshooting
 
-- **"ffmpeg is not installed" / "Your ffmpeg can't send SRT"**: say Yes when Pushlive offers to install one. Or do it
-  yourself: `brew tap homebrew-ffmpeg/ffmpeg && brew install homebrew-ffmpeg/ffmpeg/ffmpeg --with-srt` (after
-  `brew uninstall ffmpeg` if you installed the standard one). Homebrew's standard ffmpeg has no SRT or RIST; it does
-  send RTMP, RTSP, RTP, UDP and TCP. Add `--with-librist` for RIST.
+- **"ffmpeg is not installed" / "None of the ffmpeg on this Mac can send SRT"**: choose **Download** when Pushlive
+  offers (or run with `--yes`). `pushlive --doctor` lists every ffmpeg it found and what each can send.
+  Homebrew's standard ffmpeg has no SRT or RIST (it does send RTMP, RTSP, RTP, UDP and TCP). To build one with SRT
+  yourself: `brew tap homebrew-ffmpeg/ffmpeg && brew install homebrew-ffmpeg/ffmpeg/ffmpeg --with-srt`, after
+  `brew uninstall ffmpeg` if you have the standard one; add `--with-librist` for RIST (the download has no RIST).
+- **Use one particular ffmpeg**: `--ffmpeg /path/to/ffmpeg`, or set `PUSHLIVE_FFMPEG`.
 - **"Could not connect" four times**: the URL, port, stream key or streamid is wrong, the receiver isn't running
   yet, or a firewall is in the way. SRT, UDP and RTP use UDP; RTMP, RTSP and TCP use TCP.
 - **"Falling behind: your upload is the limit"**: your connection can't carry the bitrate. Each stream needs at
@@ -143,7 +178,11 @@ that list processes (Activity Monitor, `ps`) can see it while Pushlive runs. Tha
 
 ## Requirements
 
-macOS, Node.js 20 or newer, and ffmpeg (Pushlive offers to install it with Homebrew).
+macOS, Node.js 20 or newer, and ffmpeg: any you already have, or the one Pushlive downloads for you.
+
+The downloadable ffmpeg is the static macOS build from [Martin Riedl's FFmpeg build server](https://ffmpeg.martin-riedl.de/)
+(ffmpeg 9.1, GPL v3), fetched from its fixed release URL and refused unless its SHA256 matches the one pinned in
+Pushlive. It is not shipped inside the npm package.
 
 ## License
 

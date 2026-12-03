@@ -1,11 +1,26 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { delimiter, dirname } from 'node:path';
-import { choose, type Io } from './ask.js';
-import { BREW_PATHS, FFMPEG_BUILD_OPTIONS, FFMPEG_TAP, FFMPEG_TAP_FORMULA, Glyph, HOMEBREW_INSTALL, type Protocol } from './constants.js';
+import { choose, type Choice, type Io } from './ask.js';
+import {
+  BREW_PATHS, FFMPEG_BUILD_OPTIONS, FFMPEG_TAP, FFMPEG_TAP_FORMULA, Glyph, HOMEBREW_INSTALL, Menu, OWN_FFMPEG, PROTOCOLS, type Protocol,
+} from './constants.js';
 import { canSend } from './ffmpeg.js';
-import { paint, say } from './format.js';
-import { ffmpegProtocols } from './push.js';
+import { candidates, downloadFfmpeg, findFfmpeg, ownBuild, protocolsOf, useFfmpeg, versionOf } from './ffmpeg-bin.js';
+import { emit, paint, say } from './format.js';
+
+const Fix = { Download: 'download', Homebrew: 'homebrew', Quit: 'quit' } as const;
+type Fix = (typeof Fix)[keyof typeof Fix];
+
+export type EnsureOptions = {
+  /** A terminal is attached, so menus can be shown. */
+  interactive: boolean;
+  /** --yes: download the ready-made ffmpeg without asking (for scripts and AI assistants). */
+  autoYes?: boolean;
+  /** The protocol it must send; any working ffmpeg when omitted. */
+  protocol?: Protocol;
+  /** --ffmpeg / PUSHLIVE_FFMPEG: that binary or nothing. */
+  override?: string;
+};
 
 /** `brew` on PATH, else Homebrew's usual install folders; undefined when the Mac has no Homebrew. */
 export function findBrew(paths: readonly string[] = BREW_PATHS): string | undefined {
@@ -13,7 +28,7 @@ export function findBrew(paths: readonly string[] = BREW_PATHS): string | undefi
   return paths.find((p) => existsSync(p));
 }
 
-/** The brew commands that give an ffmpeg able to send `needs` (SRT by default), as argument lists. */
+/** The brew commands that build an ffmpeg able to send `needs` (SRT by default), as argument lists. */
 export function installSteps(needs: string | undefined, replaceExisting: boolean): string[][] {
   const options = FFMPEG_BUILD_OPTIONS[needs ?? 'srt'] ?? FFMPEG_BUILD_OPTIONS.srt ?? [];
   return [
@@ -24,50 +39,103 @@ export function installSteps(needs: string | undefined, replaceExisting: boolean
 }
 
 /**
- * Called by cli. Returns `ffmpeg -protocols` output once ffmpeg is there and can send `protocol` (any protocol when
- * omitted), or null when it still can't. In a terminal with Homebrew it offers to install an ffmpeg built with SRT
- * (Yes pre-selected), replacing a Homebrew ffmpeg without it, and carries on. Otherwise it prints the commands.
+ * Called by cli. Picks the ffmpeg every spawn will use and returns its path, or null when there is none that can send
+ * the protocol. Order: the override; the first ffmpeg on the Mac that can send it (all of PATH, Homebrew, MacPorts,
+ * pushlive's own); otherwise get one: with --yes the ready-made download straight away, in a terminal a menu
+ * (download / Homebrew / quit), without either the commands to run.
  */
-export async function ensureFfmpeg(io: Io, interactive: boolean, protocol?: Protocol): Promise<string | null> {
-  const found = ffmpegProtocols();
-  if (found !== null && (!protocol || canSend(found, protocol.needs))) return found;
-
-  const problem = found === null ? 'ffmpeg is not installed' : `Your ffmpeg can't send ${protocol?.label ?? 'this protocol'}`;
-  const brew = findBrew();
-  // Only replace an ffmpeg that Homebrew itself installed; leave any other one alone.
-  const replace = found !== null && !!brew && spawnSync(brew, ['list', '--formula', 'ffmpeg'], { stdio: 'ignore' }).status === 0;
-  const steps = installSteps(protocol?.needs, replace);
-  const commands = steps.map((args) => `brew ${args.join(' ')}`);
-
-  if (!brew || !interactive) {
-    say(Glyph.fail, 'red', `${problem}.${found === null ? '' : ' Homebrew\'s standard ffmpeg is built without SRT.'}`);
-    if (!brew) console.error(paint('dim', `  Install Homebrew first:  ${HOMEBREW_INSTALL}`));
-    console.error(paint('dim', `  Then run:  ${commands.join(' && ')}`));
+export async function ensureFfmpeg(io: Io, o: EnsureOptions): Promise<string | null> {
+  const what = o.protocol?.label ?? 'video';
+  if (o.override) {
+    const protocols = protocolsOf(o.override);
+    if (protocols !== null && (!o.protocol || canSend(protocols, o.protocol.needs))) return use(o.override, 'override');
+    say(Glyph.fail, 'red', protocols === null ? `Can't run the ffmpeg you chose: ${o.override}` : `The ffmpeg you chose can't send ${what}: ${o.override}`);
     return null;
   }
 
-  const answer = await choose(
-    io,
-    `${problem}. Install an ffmpeg that can (Homebrew, builds from source, a few minutes)?`,
-    [{ label: `Yes, run: ${commands.join(' && ')}`, summary: 'yes', value: true }, { label: 'No, quit', summary: 'no', value: false }],
-    0,
-  );
-  if (!answer.value) return null;
+  const found = findFfmpeg(o.protocol);
+  if (found) return use(found.path, 'found');
 
-  for (const args of steps) {
-    const ok = spawnSync(brew, args, { stdio: 'inherit' }).status === 0;
-    if (!ok && args[0] !== 'uninstall') {
-      say(Glyph.fail, 'red', `brew ${args.join(' ')} didn't finish. Run it yourself, then start pushlive again.`);
+  const problem = candidates().length ? `None of the ffmpeg on this Mac can send ${what}` : 'ffmpeg is not installed';
+  const brew = findBrew();
+  const build = ownBuild(o.protocol);
+  const replace = !!brew && spawnSync(brew, ['list', '--formula', 'ffmpeg'], { stdio: 'ignore' }).status === 0;
+  const brewCommands = installSteps(o.protocol?.needs, replace).map((args) => `brew ${args.join(' ')}`).join(' && ');
+
+  let fix: Fix;
+  if (o.autoYes && build) {
+    say(Glyph.waiting, 'dim', `${problem}. --yes: downloading a ready-made one.`);
+    fix = Fix.Download;
+  } else if (!o.interactive) {
+    // say(), not human(): in --json mode these hints must reach the AI assistant as log events.
+    say(Glyph.fail, 'red', `${problem}.`);
+    if (build) say(' ', 'dim', 'Add --yes to download a ready-made one automatically, or install one yourself:');
+    say(' ', 'dim', `${brew ? '' : `${HOMEBREW_INSTALL} && `}${brewCommands}`);
+    return null;
+  } else {
+    const options: Choice<Fix>[] = [
+      ...(build ? [{ label: `Download a ready-made ffmpeg ${OWN_FFMPEG.version} with SRT  ${paint('dim', '(recommended, about a minute, into ~/.pushlive)')}`, summary: 'download', value: Fix.Download }] : []),
+      ...(brew ? [{ label: `Build one with Homebrew  ${paint('dim', `(several minutes: ${brewCommands})`)}`, summary: 'Homebrew', value: Fix.Homebrew }] : []),
+      { label: 'No, quit', summary: 'quit', value: Fix.Quit },
+    ];
+    fix = (await choose(io, `${problem}. Get one that can?`, options, 0)).value;
+  }
+
+  if (fix === Fix.Download) {
+    try {
+      const path = await downloadFfmpeg((text) => say(Glyph.waiting, 'dim', paint('dim', text)));
+      const protocols = protocolsOf(path);
+      if (protocols === null || (o.protocol && !canSend(protocols, o.protocol.needs))) throw new Error(`the downloaded ffmpeg can't send ${what}`);
+      say(Glyph.ok, 'green', `ffmpeg ready: ${path}`);
+      return use(path, 'download');
+    } catch (err) {
+      say(Glyph.fail, 'red', (err as Error).message);
       return null;
     }
   }
-  // A brew found outside PATH puts ffmpeg next to itself; let this run find it too.
-  if (brew !== 'brew') process.env.PATH = `${dirname(brew)}${delimiter}${process.env.PATH ?? ''}`;
-  const after = ffmpegProtocols();
-  if (after === null || (protocol && !canSend(after, protocol.needs))) {
-    say(Glyph.fail, 'red', `The new ffmpeg still can't send ${protocol?.label ?? 'video'}. Open a new terminal and try again.`);
-    return null;
+  if (fix === Fix.Homebrew && brew) {
+    for (const args of installSteps(o.protocol?.needs, replace)) {
+      const ok = spawnSync(brew, args, { stdio: 'inherit' }).status === 0;
+      if (!ok && args[0] !== 'uninstall') {
+        say(Glyph.fail, 'red', `brew ${args.join(' ')} didn't finish. Run it yourself, then start pushlive again.`);
+        return null;
+      }
+    }
+    const built = findFfmpeg(o.protocol);
+    if (built) {
+      say(Glyph.ok, 'green', `ffmpeg ready: ${built.path}`);
+      return use(built.path, 'homebrew');
+    }
+    say(Glyph.fail, 'red', `The new ffmpeg still can't send ${what}. Run pushlive --doctor to see what is installed.`);
   }
-  say(Glyph.ok, 'green', 'ffmpeg installed.');
-  return after;
+  return null;
+}
+
+/** `pushlive --doctor`: every ffmpeg on this Mac, what each can send, and which one pushlive would use for SRT. */
+export function doctor(override?: string): void {
+  const bins = override ? [override] : candidates();
+  const srt = PROTOCOLS.srt;
+  console.log(paint('bold', override ? 'The ffmpeg you chose:' : 'ffmpeg on this Mac, in the order pushlive tries them:'));
+  if (!bins.length) console.log('  none found');
+  for (const bin of bins) {
+    const protocols = protocolsOf(bin);
+    const can = protocols === null ? [] : Menu.protocols.filter((s) => {
+      const p = PROTOCOLS[s];
+      return p && canSend(protocols, p.needs);
+    });
+    const mark = srt && protocols !== null && canSend(protocols, srt.needs) ? paint('green', Glyph.ok) : paint('red', Glyph.fail);
+    const sends = protocols === null ? "doesn't run" : `sends ${can.map((s) => PROTOCOLS[s]?.label).join(' ') || 'nothing'}`;
+    console.log(`  ${mark} ${bin}  ${paint('dim', protocols === null ? '' : versionOf(bin))}  ${sends}`);
+  }
+  const chosen = findFfmpeg(srt, bins);
+  console.log(`\n${paint('bold', 'For SRT pushlive uses:')} ${chosen?.path ?? 'none yet; it offers to download one (or run with --yes)'}`);
+  const build = ownBuild();
+  console.log(paint('dim', build ? `Ready-made download for this Mac (${process.arch}): ffmpeg ${OWN_FFMPEG.version} from ${build.url}` : `No ready-made download for this Mac (${process.arch}).`));
+  console.log(paint('dim', `Homebrew: ${findBrew() ?? 'not installed'}`));
+}
+
+function use(path: string, source: 'override' | 'found' | 'download' | 'homebrew'): string {
+  useFfmpeg(path);
+  emit('ffmpeg', { path, version: versionOf(path), source });
+  return path;
 }

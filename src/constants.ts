@@ -195,6 +195,34 @@ export const FFMPEG_BUILD_OPTIONS: Readonly<Record<string, readonly string[]>> =
 };
 /** Where Homebrew lives when it isn't on PATH yet (Apple silicon, then Intel). */
 export const BREW_PATHS = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'] as const;
+
+/** Folders checked for ffmpeg after every PATH entry: Homebrew (Apple silicon, Intel) and MacPorts. */
+export const FFMPEG_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin'] as const;
+/** Points pushlive at one exact ffmpeg binary; same as --ffmpeg. */
+export const FFMPEG_ENV = 'PUSHLIVE_FFMPEG';
+/** pushlive's own files live in ~/.pushlive. */
+export const PUSHLIVE_DIR = '.pushlive';
+
+/**
+ * The ready-made ffmpeg pushlive can download: Martin Riedl's static macOS builds (ffmpeg.martin-riedl.de), whose
+ * versions.txt shows --enable-libsrt (SRT 1.5.7) and protocols.txt lists srt under Output. GPL v3; downloaded at run
+ * time, not shipped with pushlive. URL and SHA256 are pinned: a different file is refused. Keyed by process.arch.
+ */
+export const OWN_FFMPEG = {
+  version: '9.1',
+  builds: {
+    arm64: {
+      url: 'https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip',
+      sha256: '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1',
+    },
+    x64: {
+      url: 'https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip',
+      sha256: '35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e',
+    },
+  } as Readonly<Record<string, { url: string; sha256: string }>>,
+  /** What it can't send (no librist), so pushlive doesn't offer it for these. */
+  cannotSend: ['rist'] as readonly string[],
+} as const;
 export const HOMEBREW_INSTALL = '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
 /**
  * Flags meant for tools around npx, not for pushlive. On a Mac without Safe-chain, npx passes Safe-chain's flag on to
@@ -227,6 +255,13 @@ Options
   --profile <name>       H.264 profile: ${PROFILES.join(', ')} (default ${Defaults.profile})
   --audio-bitrate <kbps> AAC bitrate (default ${Defaults.audioKbps})
   --audio-rate <hz>      audio sample rate (default ${Defaults.audioRate})
+
+For scripts and AI assistants
+  -y, --yes              no questions: if no ffmpeg here can send the protocol, download a ready-made one
+  --json                 one JSON event per line on stdout (start, connected, status, slow, disconnected, end…)
+  --ffmpeg <path>        use exactly this ffmpeg (or set ${FFMPEG_ENV})
+  --doctor               list every ffmpeg on this Mac and what each can send
+
   -h, --help             show this help
   -v, --version          show the version
 

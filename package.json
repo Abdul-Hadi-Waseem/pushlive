@@ -1,0 +1,52 @@
+{
+  "name": "pushlive",
+  "version": "0.1.0",
+  "description": "Push a live test stream to any SRT URL from your Mac. One command, no files needed.",
+  "keywords": [
+    "srt",
+    "live",
+    "stream",
+    "streaming",
+    "ffmpeg",
+    "test-pattern",
+    "ingest",
+    "mpegts",
+    "broadcast",
+    "macos",
+    "cli"
+  ],
+  "license": "MIT",
+  "author": "Abdul Hadi Waseem",
+  "homepage": "https://github.com/Abdul-Hadi-Waseem/pushlive#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Abdul-Hadi-Waseem/pushlive.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Abdul-Hadi-Waseem/pushlive/issues"
+  },
+  "type": "module",
+  "bin": {
+    "pushlive": "dist/src/cli.js"
+  },
+  "files": [
+    "dist/src"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test \"dist/test/**/*.test.js\"",
+    "start": "npm run build && node dist/src/cli.js",
+    "prepublishOnly": "npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}

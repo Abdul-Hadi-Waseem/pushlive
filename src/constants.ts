@@ -180,6 +180,8 @@ export const SlowCheck = {
   busyLoadPerCore: 0.9,
   /** Encoder below this CPU (percent of one core) while behind: it is waiting on the network, not encoding. */
   idleEncoderCpu: 100,
+  /** Output below this share of the target bitrate is reported as "only X of Y Mbps". */
+  shortOutputRatio: 0.95,
 } as const;
 export const REDACTED = '***';
 export const FFMPEG = 'ffmpeg';

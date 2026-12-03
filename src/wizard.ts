@@ -28,21 +28,7 @@ export async function runWizard(io: Io): Promise<{ options: RunOptions; protocol
   const protocol = protocolOf(url);
   if (!protocol) throw new Error(`Unsupported URL: ${redactUrl(url)}`);
 
-  const videos = listVideos();
-  const source = await choose<string | undefined>(
-    io,
-    'Source',
-    [
-      { label: `Test pattern with a ${Defaults.toneHz / 1000} kHz tone`, value: undefined },
-      ...videos.map((path) => ({ label: tilde(path), value: path })),
-    ],
-    0,
-    parseFile,
-  );
-  const file = source.value;
-  const once = file
-    ? (await choose(io, 'Loop the file?', [{ label: 'Loop forever', value: false }, { label: 'Play it once', value: true }], 0)).value
-    : undefined;
+  const { file, once } = await askSource(io);
 
   const minutes = (
     await choose<number | undefined>(
@@ -70,6 +56,27 @@ export async function runWizard(io: Io): Promise<{ options: RunOptions; protocol
   };
   io.output.write(`\n  ${paint('dim', 'Same push next time (secrets hidden):')}\n  ${commandFor(options)}\n`);
   return { options, protocol };
+}
+
+/**
+ * What to push: the test pattern (Enter), one of the newest videos on this Mac, or any path typed under Custom…; then
+ * loop or play once. Also called by cli when a URL was given without --file.
+ */
+export async function askSource(io: Io): Promise<{ file?: string; once?: boolean }> {
+  const source = await choose<string | undefined>(
+    io,
+    'Source (video to push)',
+    [
+      { label: `Test pattern with a ${Defaults.toneHz / 1000} kHz tone`, summary: 'test pattern', value: undefined },
+      ...listVideos().map((path) => ({ label: tilde(path), value: path })),
+    ],
+    0,
+    parseFile,
+  );
+  const file = source.value;
+  if (!file) return {};
+  const once = (await choose(io, 'Loop the file?', [{ label: 'Loop forever', value: false }, { label: 'Play it once', value: true }], 0)).value;
+  return { file, once };
 }
 
 /**

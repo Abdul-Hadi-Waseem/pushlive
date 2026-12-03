@@ -10,7 +10,7 @@ import { emit, human, paint, safeText, say, setJsonMode } from './format.js';
 import { doctor, ensureFfmpeg } from './install.js';
 import { expandHome, parseChoice, parseFile, parseNumber } from './options.js';
 import { checkVideoFile, push } from './push.js';
-import { runWizard } from './wizard.js';
+import { askSource, runWizard } from './wizard.js';
 
 /** Flags that still leave "pushlive on its own in a terminal" asking the questions. */
 const WIZARD_FLAGS = new Set(['ffmpeg', 'yes']);
@@ -135,6 +135,8 @@ async function main(argv: string[]): Promise<number> {
     } catch (err) {
       return usageError((err as Error).message);
     }
+    // A person in a terminal who gave a URL but no file picks the source (Enter = test pattern). --yes and --json never ask.
+    if (interactive && !values.yes && values.file === undefined) options = { ...options, ...(await askSource(io)) };
   }
 
   // Finds an ffmpeg that can send this protocol, or gets one (Homebrew's standard ffmpeg can't send SRT).

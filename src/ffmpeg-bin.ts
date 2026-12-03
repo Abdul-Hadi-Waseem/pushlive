@@ -57,7 +57,9 @@ export function protocolsOf(bin: string): string | null {
 /** First line of `ffmpeg -version`, shortened to the version, e.g. `9.1`. */
 export function versionOf(bin: string): string {
   const out = spawnSync(bin, ['-version'], { encoding: 'utf8' }).stdout ?? '';
-  return /ffmpeg version (\S+)/.exec(out)?.[1] ?? 'unknown version';
+  // Builds add their own tag, e.g. `9.1-https://www.martin-riedl.de`; keep the ffmpeg version.
+  const full = /ffmpeg version (\S+)/.exec(out)?.[1];
+  return full ? full.replace(/-https?:\/\/.*$/, '') : 'unknown version';
 }
 
 export type Found = { path: string; protocols: string };

@@ -24,5 +24,7 @@ test('slowTip: names the cause, shows what is getting out, never suggests the pr
   assert.ok(!cpu.includes('--preset veryfast'));
   assert.ok(!slowTip(SlowCause.Cpu, { preset: 'ultrafast', targetKbps: 12000, outKbps: 9000 }).includes('--preset'));
 
+  // Output at or above the target (audio + MPEG-TS overhead) is not called "only".
+  assert.ok(!slowTip(SlowCause.Unknown, { preset: 'medium', targetKbps: 12000, outKbps: 12900 }).includes('Only'));
   assert.match(slowTip(SlowCause.Unknown, { preset: 'medium', targetKbps: 12000, outKbps: Number.NaN }), /either this Mac or your upload.*--preset fast/);
 });

@@ -32,7 +32,9 @@ export function readMachine(encoderPid: number | undefined): Machine {
 /** What to tell the user; never suggests the preset already in use. */
 export function slowTip(cause: SlowCause, o: { preset: string; targetKbps: number; outKbps: number }): string {
   const faster = PRESETS[PRESETS.indexOf(o.preset as (typeof PRESETS)[number]) - 1];
-  const out = Number.isFinite(o.outKbps) ? `Only ${(o.outKbps / 1000).toFixed(1)} of ${o.targetKbps / 1000} Mbps is getting out. ` : '';
+  // Audio and MPEG-TS overhead put the output above the video bitrate; only call it short when it really is.
+  const short = Number.isFinite(o.outKbps) && o.outKbps < o.targetKbps * SlowCheck.shortOutputRatio;
+  const out = short ? `Only ${(o.outKbps / 1000).toFixed(1)} of ${o.targetKbps / 1000} Mbps is getting out. ` : '';
   switch (cause) {
     case SlowCause.Network:
       return `Falling behind: your upload is the limit, not this Mac. ${out}Lower --bitrate, push fewer streams at once, or use a faster connection.`;

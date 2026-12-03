@@ -101,11 +101,14 @@ same push as one command, so you can run it again without the questions or send 
 ## The command line
 
 ```
-pushlive "srt://host:port"                    send a test pattern until you press Ctrl+C
+pushlive "srt://host:port"                    asks what to push (Enter = test pattern), then pushes until Ctrl+C
 pushlive "rtmp://host/app/streamkey"          the same over RTMP
 pushlive "srt://host:port" --minutes 30       stop by itself after 30 minutes
-pushlive "srt://host:port" --file video.mp4   loop your own video instead
+pushlive "srt://host:port" --file video.mp4   loop your own video, no questions
 ```
+
+With a URL, the only question is the source: the test pattern, one of your newest videos, or any path you type. Give
+`--file` (or `--yes`, or `--json`) and nothing is asked at all.
 
 | Option | What it does | Default |
 | --- | --- | --- |

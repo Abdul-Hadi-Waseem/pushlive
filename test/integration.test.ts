@@ -3,27 +3,30 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { describe, it, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { srtSupported } from '../src/ffmpeg.js';
+import { canSend } from '../src/ffmpeg.js';
 
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 const SECRET = 'TOPSECRET9xyz';
 const protocols = spawnSync('ffmpeg', ['-hide_banner', '-protocols'], { encoding: 'utf8' });
-const noSrt = protocols.error || !srtSupported(protocols.stdout) ? 'ffmpeg with SRT is not installed' : false;
+const noFfmpeg = protocols.error ? 'ffmpeg is not installed' : false;
+const missing = (p: string) => noFfmpeg || (canSend(protocols.stdout, p) ? false : `ffmpeg can't send ${p}`);
+/** Small, fast settings so several pushes can run side by side on any CI machine. */
+const LIGHT = ['--height', '360', '--fps', '25', '--bitrate', '800', '--preset', 'veryfast'];
 
 function cli(args: string[]) {
   return spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
 }
 
-/** Random high port, so test files running in parallel never share one. */
+/** Random even high port (RTP also uses port + 1), so tests running in parallel never share one. */
 function freePort(): number {
-  return 40_000 + Math.floor(Math.random() * 20_000);
+  return 2 * Math.floor((40_000 + Math.random() * 20_000) / 2);
 }
 
-/** Starts the CLI and collects stderr; `done` resolves with the exit code and how long it took. */
-function start(args: string[]) {
-  const child = spawn(process.execPath, [CLI, ...args]);
+/** Starts a process and collects stderr; `done` resolves with the exit code, how long it took and the log. */
+function start(cmd: string, args: string[]) {
+  const child = spawn(cmd, args);
   const startedAt = Date.now();
   let log = '';
   child.stderr.on('data', (c) => (log += c));
@@ -33,27 +36,33 @@ function start(args: string[]) {
   return { child, done, log: () => log };
 }
 
+const pushlive = (args: string[]) => start(process.execPath, [CLI, ...args]);
+
 function killAll(...children: (ChildProcess | undefined)[]): void {
   for (const c of children) c?.kill('SIGKILL');
 }
 
 test('usage errors exit 2', () => {
   assert.equal(cli([]).status, 2);
-  assert.equal(cli(['rtmp://example.test/live']).status, 2);
+  assert.equal(cli(['http://example.test/live']).status, 2);
   assert.equal(cli(['srt://example.test:9000', '--bitrate', '0x50']).status, 2);
   assert.equal(cli(['srt://example.test:9000', '--minutes', '99999999999999999999']).status, 2);
   assert.equal(cli(['srt://example.test:9000', '--height', '721']).status, 2);
+  assert.equal(cli(['srt://example.test:9000', '--preset', 'turbo']).status, 2);
+  assert.equal(cli(['srt://example.test:9000', '--once']).status, 2);
   assert.equal(cli(['srt://example.test:9000', '--file', '/no/such/file.mp4']).status, 2);
   assert.equal(cli(['srt://example.test:9000', '--file', '']).status, 2);
   assert.equal(cli(['srt://example.test:9000', '--file', tmpdir()]).status, 2);
   assert.equal(cli(['srt://example.test:9000', 'stray']).status, 2);
 });
 
-test('usage errors never print the passphrase', () => {
+test('usage errors never print a passphrase, password or stream key', () => {
   for (const args of [
     [`srts://h:1?streamid=a&passphrase=${SECRET}`],
     [` srt://h:1?passphrase=${SECRET}`],
     ['srt://h:1?streamid=a', `passphrase=${SECRET}`],
+    [`rtmp://h/app/${SECRET}`, '--fps', '0'],
+    [`rtsp://user:${SECRET}@h/live`, '--preset', 'turbo'],
   ]) {
     const r = cli(args);
     assert.equal(r.status, 2);
@@ -66,7 +75,7 @@ test('--help and --version exit 0', () => {
   assert.match(cli(['--version']).stdout, /^\d+\.\d+\.\d+/);
 });
 
-test('a file that is not a video fails at once with exit 1, without retrying', { skip: noSrt }, () => {
+test('a file that is not a video fails at once with exit 1, without retrying', { skip: noFfmpeg }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'pushlive-'));
   try {
     const bad = join(dir, 'notes.mp4');
@@ -80,8 +89,8 @@ test('a file that is not a video fails at once with exit 1, without retrying', {
   }
 });
 
-test('--minutes against a dead receiver exits 1, not 0, and does not overrun', { skip: noSrt, timeout: 60_000 }, async () => {
-  const run = start([`srt://127.0.0.1:${freePort()}?passphrase=${SECRET}`, '--minutes', '0.1']);
+test('--minutes against a dead receiver exits 1, not 0, and does not overrun', { skip: missing('srt'), timeout: 60_000 }, async () => {
+  const run = pushlive([`srt://127.0.0.1:${freePort()}?passphrase=${SECRET}`, '--minutes', '0.1']);
   try {
     const { code, ms, log } = await run.done;
     assert.equal(code, 1, log);
@@ -93,8 +102,8 @@ test('--minutes against a dead receiver exits 1, not 0, and does not overrun', {
   }
 });
 
-test('Ctrl+C during the retry wait exits at once', { skip: noSrt, timeout: 60_000 }, async () => {
-  const run = start([`srt://127.0.0.1:${freePort()}`]);
+test('Ctrl+C during the retry wait exits at once', { skip: missing('srt'), timeout: 60_000 }, async () => {
+  const run = pushlive([`srt://127.0.0.1:${freePort()}`]);
   try {
     while (!run.log().includes('Reconnecting')) await new Promise((r) => setTimeout(r, 100));
     const sentAt = Date.now();
@@ -108,32 +117,66 @@ test('Ctrl+C during the retry wait exits at once', { skip: noSrt, timeout: 60_00
   }
 });
 
-test('pushes video and audio to a local SRT listener', { skip: noSrt, timeout: 60_000 }, async () => {
+/**
+ * One real push per protocol to a local ffmpeg receiver. The receiver decodes to nowhere at -loglevel info, so its
+ * log names every stream it got (and the MPEG-TS PID, e.g. `[0x100]`).
+ */
+type Case = { scheme: string; needs: string; url: (p: number) => string; receiver: (p: number) => string[]; pids: boolean };
+const CASES: Case[] = [
+  { scheme: 'srt', needs: 'srt', pids: true, url: (p) => `srt://127.0.0.1:${p}`, receiver: (p) => ['-i', `srt://127.0.0.1:${p}?mode=listener`] },
+  { scheme: 'rtmp', needs: 'rtmp', pids: false, url: (p) => `rtmp://127.0.0.1:${p}/live/${SECRET}`, receiver: (p) => ['-listen', '1', '-i', `rtmp://127.0.0.1:${p}/live/${SECRET}`] },
+  { scheme: 'tcp', needs: 'tcp', pids: true, url: (p) => `tcp://127.0.0.1:${p}`, receiver: (p) => ['-i', `tcp://127.0.0.1:${p}?listen`] },
+  { scheme: 'udp', needs: 'udp', pids: true, url: (p) => `udp://127.0.0.1:${p}`, receiver: (p) => ['-i', `udp://127.0.0.1:${p}?timeout=4000000`] },
+  // The RTP receiver's log doesn't print MPEG-TS PIDs; the unit tests cover -streamid for RTP.
+  { scheme: 'rtp', needs: 'rtp', pids: false, url: (p) => `rtp://127.0.0.1:${p}`, receiver: (p) => ['-i', `rtp://127.0.0.1:${p}?timeout=4000000`] },
+  { scheme: 'rtsp', needs: 'tcp', pids: false, url: (p) => `rtsp://127.0.0.1:${p}/live`, receiver: (p) => ['-rtsp_flags', 'listen', '-listen_timeout', '30', '-i', `rtsp://127.0.0.1:${p}/live`] },
+];
+
+describe('pushes video and audio to a local receiver', { concurrency: true }, () => {
+  for (const c of CASES) {
+    it(c.scheme, { skip: missing(c.needs), timeout: 60_000 }, async () => {
+      const port = freePort();
+      const receiver = start('ffmpeg', ['-hide_banner', '-loglevel', 'info', ...c.receiver(port), '-f', 'null', '-']);
+      let run: ReturnType<typeof pushlive> | undefined;
+      try {
+        await new Promise((r) => setTimeout(r, 1000));
+        run = pushlive([c.url(port), '--minutes', '0.1', ...LIGHT]);
+        const { code, log } = await run.done;
+        const got = await Promise.race([receiver.done, new Promise<undefined>((r) => setTimeout(r, 10_000))]);
+        const received = got?.log ?? receiver.log();
+
+        assert.equal(code, 0, log);
+        assert.match(log, c.scheme === 'udp' || c.scheme === 'rtp' ? /✓ Sending/ : /✓ Connected/);
+        assert.match(log, /Done\. Streamed 00:00:0\d/);
+        assert.ok(!log.includes(SECRET), log);
+        assert.match(received, /Video: h264/, received);
+        assert.match(received, /Audio: aac/, received);
+        if (c.pids) assert.match(received, /\[0x100\].*Video: h264[\s\S]*\[0x101\].*Audio: aac/, received);
+      } finally {
+        killAll(run?.child, receiver.child);
+      }
+    });
+  }
+});
+
+test('--once plays a file one time and finishes by itself', { skip: missing('tcp'), timeout: 60_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pushlive-'));
-  const out = join(dir, 'received.ts');
   const port = freePort();
-  let listener: ChildProcess | undefined;
-  let run: ReturnType<typeof start> | undefined;
+  const receiver = start('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', `tcp://127.0.0.1:${port}?listen`, '-f', 'null', '-']);
+  let run: ReturnType<typeof pushlive> | undefined;
   try {
-    listener = spawn('ffmpeg', [
-      '-hide_banner', '-loglevel', 'error',
-      '-i', `srt://127.0.0.1:${port}?mode=listener&latency=400000`,
-      '-c', 'copy', '-f', 'mpegts', out,
-    ]);
-    const listenerDone = new Promise((resolve) => listener?.on('close', resolve));
-
-    run = start([`srt://127.0.0.1:${port}`, '--minutes', '0.1', '--height', '360', '--fps', '25', '--bitrate', '800']);
-    const { code, log } = await run.done;
-    await Promise.race([listenerDone, new Promise((r) => setTimeout(r, 10_000))]);
-
+    const clip = join(dir, 'clip.mp4');
+    const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine', '-t', '3', '-c:v', 'libx264', '-c:a', 'aac', clip]);
+    assert.equal(made.status, 0, String(made.stderr));
+    await new Promise((r) => setTimeout(r, 1000));
+    run = pushlive([`tcp://127.0.0.1:${port}`, '--file', clip, '--once', ...LIGHT]);
+    const { code, ms, log } = await run.done;
     assert.equal(code, 0, log);
-    assert.match(log, /Connected/);
-    assert.match(log, /Done\. Streamed 00:00:0\d/);
-    const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,height', '-of', 'csv=p=0', out], { encoding: 'utf8' });
-    assert.match(probe.stdout, /h264,360/);
-    assert.match(probe.stdout, /aac/);
+    assert.match(log, /\(played once\)/);
+    assert.match(log, /Done\./);
+    assert.ok(ms < 15_000, `took ${ms} ms`);
   } finally {
-    killAll(run?.child, listener);
+    killAll(run?.child, receiver.child);
     rmSync(dir, { recursive: true, force: true });
   }
 });

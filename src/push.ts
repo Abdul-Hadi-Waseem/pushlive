@@ -8,11 +8,14 @@ import {
   Glyph,
   INSTALL_HINT,
   LOG_EVERY_REPORTS,
+  MUXER_LABEL,
   Reconnect,
   SLOW_SPEED,
+  SLOW_TIP_AFTER,
   SPARK_SAMPLES,
+  type Protocol,
 } from './constants.js';
-import { buildFfmpegArgs, createProgressParser, redactUrl, srtSupported, widthFor, type Progress, type PushOptions } from './ffmpeg.js';
+import { buildFfmpegArgs, canSend, createProgressParser, protocolOf, redactUrl, widthFor, type Progress, type PushOptions } from './ffmpeg.js';
 import { card, formatDuration, paint, safeText, say, sparkline } from './format.js';
 
 const ERROR_TAIL_LINES = 2;
@@ -21,12 +24,16 @@ const FFMPEG_LOG_PREFIX = /^(\[[^\]]*\]\s*)+/;
 
 type RunOptions = Omit<PushOptions, 'seconds'> & { minutes?: number };
 type RunResult = { code: number | null; reason: string; connected: boolean; liveMs: number };
+/** Shared across connection attempts so the slow-machine tip is shown once per session. */
+type Session = { slowTipShown: boolean };
 
-/** Called by cli before pushing. Returns what is wrong, or null when ffmpeg can push SRT. */
-export function checkFfmpeg(): string | null {
+/** Called by cli before pushing. Returns what is wrong, or null when ffmpeg can send this protocol. */
+export function checkFfmpeg(protocol: Protocol): string | null {
   const result = spawnSync(FFMPEG, ['-hide_banner', '-protocols'], { encoding: 'utf8' });
   if (result.error) return `ffmpeg is not installed. ${INSTALL_HINT}`;
-  if (!srtSupported(result.stdout)) return `Your ffmpeg can't send SRT. ${INSTALL_HINT}`;
+  if (!canSend(result.stdout, protocol.needs)) {
+    return `Your ffmpeg can't send ${protocol.label} (it has no "${protocol.needs}" output). ${INSTALL_HINT}`;
+  }
   return null;
 }
 
@@ -41,7 +48,7 @@ export function checkVideoFile(file: string): string | null {
 }
 
 /** Called by cli. Pushes until Ctrl+C, until `minutes` runs out, or until the link keeps failing. */
-export async function push(options: RunOptions, version: string): Promise<ExitCode> {
+export async function push(options: RunOptions, protocol: Protocol, version: string): Promise<ExitCode> {
   const deadline = options.minutes ? Date.now() + options.minutes * 60_000 : undefined;
   let child: ChildProcess | undefined;
   let stopping = false;
@@ -60,8 +67,10 @@ export async function push(options: RunOptions, version: string): Promise<ExitCo
   process.on('exit', killChild);
   process.stderr.on('error', stop);
 
-  printHeader(options, version);
+  printHeader(options, protocol, version);
 
+  const session: Session = { slowTipShown: false };
+  const [lostText, failedText] = protocol.connected ? ['Connection lost', 'Could not connect'] : ['Sending stopped', 'Could not send'];
   let quickFailures = 0;
   let connections = 0;
   let liveMs = 0;
@@ -73,15 +82,16 @@ export async function push(options: RunOptions, version: string): Promise<ExitCo
       const seconds = deadline ? Math.ceil((deadline - Date.now()) / 1000) : undefined;
       if (seconds !== undefined && seconds <= 0) break;
 
-      const run = await runOnce(buildFfmpegArgs({ ...options, seconds }), options.url, (c) => (child = c));
+      const run = await runOnce(buildFfmpegArgs({ ...options, seconds }), options.url, protocol, session, (c) => (child = c));
       child = undefined;
       liveMs += run.liveMs;
       if (run.connected) connections++;
       if (stopping) break;
-      if (run.code === 0 && deadline && Date.now() >= deadline - 1000) break;
+      // ffmpeg ends cleanly when --once reaches the end of the file or -t reaches the deadline.
+      if (run.code === 0 && (options.once || (deadline && Date.now() >= deadline - 1000))) break;
 
       quickFailures = run.liveMs >= Reconnect.healthyRunMs ? 0 : quickFailures + 1;
-      say(Glyph.fail, 'red', `${run.connected ? 'Connection lost' : 'Could not connect'}: ${run.reason}`);
+      say(Glyph.fail, 'red', `${run.connected ? lostText : failedText}: ${run.reason}`);
       if (quickFailures >= Reconnect.maxQuickFailures) {
         say(Glyph.fail, 'red', paint('bold', `Gave up after ${quickFailures} failed attempts in a row.`));
         console.error(paint('dim', '  Check the URL, and that the receiver is running and expecting a stream.'));
@@ -118,15 +128,21 @@ export async function push(options: RunOptions, version: string): Promise<ExitCo
   }
 }
 
-function printHeader(o: RunOptions, version: string): void {
+function printHeader(o: RunOptions, protocol: Protocol, version: string): void {
   const size = o.file ? `${o.height}p` : `${widthFor(o.height)}×${o.height}`;
   const d = ` ${Glyph.dot} `;
+  const noHandshake = protocol.connected
+    ? ''
+    : paint('dim', `  (no handshake: pushlive can't tell whether anything receives it)`);
   console.error(`\n  ${paint('magenta', Glyph.logo)} ${paint('bold', 'Pushlive')} ${paint('dim', version)}\n`);
   console.error(
     card([
       ['Target', paint('cyan', safeText(redactUrl(o.url)))],
-      ['Source', o.file ? safeText(basename(o.file)) + paint('dim', ' (looped)') : `Test pattern with a ${Defaults.toneHz / 1000} kHz tone`],
-      ['Video', [size, `${o.fps} fps`, 'H.264', `${o.bitrateKbps / 1000} Mbps`, `keyframe every ${Defaults.gopSeconds} s`].join(d)],
+      ['Protocol', `${protocol.label}${d}${MUXER_LABEL[protocol.muxer]}${noHandshake}`],
+      ['Source', o.file
+        ? safeText(basename(o.file)) + paint('dim', o.once ? ' (played once)' : ' (looped)')
+        : `Test pattern with a ${Defaults.toneHz / 1000} kHz tone`],
+      ['Video', [size, `${o.fps} fps`, `H.264 (x264 ${o.preset})`, `${o.bitrateKbps / 1000} Mbps`, `keyframe every ${Defaults.gopSeconds} s`].join(d)],
       ['Audio', ['AAC', `${Defaults.audioKbps} kbps`, `${Defaults.audioRate / 1000} kHz stereo`].join(d)],
       ['Runs', o.minutes ? `for ${plural(o.minutes, 'minute')}` : `until you press ${paint('bold', 'Ctrl+C')}`],
     ]),
@@ -134,13 +150,20 @@ function printHeader(o: RunOptions, version: string): void {
   console.error('');
 }
 
-function runOnce(args: string[], url: string, onSpawn: (child: ChildProcess) => void): Promise<RunResult> {
+function runOnce(
+  args: string[],
+  url: string,
+  protocol: Protocol,
+  session: Session,
+  onSpawn: (child: ChildProcess) => void,
+): Promise<RunResult> {
   return new Promise((resolve) => {
-    say(Glyph.waiting, 'dim', paint('dim', `Connecting to ${hostOf(url)}…`));
+    say(Glyph.waiting, 'dim', paint('dim', `${protocol.connected ? 'Connecting to' : 'Sending to'} ${hostOf(url)}…`));
     const child = spawn(FFMPEG, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     onSpawn(child);
     let connectedAt: number | undefined;
     let reports = 0;
+    let slowReports = 0;
     let statusDrawn = false;
     let stderr = '';
     const rates: number[] = [];
@@ -149,10 +172,16 @@ function runOnce(args: string[], url: string, onSpawn: (child: ChildProcess) => 
     child.stdout?.setEncoding('utf8').on(
       'data',
       createProgressParser((p) => {
-        // The first progress report (after ~1 s) is the first sign that SRT accepted the stream.
+        // The first progress report (after ~1 s) is the first sign that the receiver accepted the stream.
         if (connectedAt === undefined) {
           connectedAt = Date.now();
-          say(Glyph.ok, 'green', 'Connected');
+          say(Glyph.ok, 'green', protocol.connected ? 'Connected' : 'Sending');
+        }
+        slowReports = Number.parseFloat(p.speed ?? '') < SLOW_SPEED ? slowReports + 1 : 0;
+        if (slowReports >= SLOW_TIP_AFTER && !session.slowTipShown) {
+          session.slowTipShown = true;
+          if (statusDrawn) process.stderr.write('\n');
+          say(Glyph.retry, 'yellow', `This Mac can't keep up in real time. Try ${paint('bold', '--preset veryfast')}, or a lower --height or --fps.`);
         }
         // ffmpeg's own `bitrate` is a running average; the rate since the last report shows real dips.
         const sample = { bytes: Number(p.total_size), us: Number(p.out_time_us) };
@@ -209,9 +238,10 @@ function writeStatus(p: Progress, liveMs: number, rates: number[]): boolean {
   return false;
 }
 
-/** `host:port` for the connecting line; the full URL is already in the header. */
+/** `host:port` for the connecting line (no scheme, login, path or query); the full URL is already in the header. */
 function hostOf(url: string): string {
-  return safeText(redactUrl(url.replace(/^srt:\/\//i, '').split(/[?&/#]/).at(0) ?? ''));
+  const authority = url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[?&/#]/).at(0) ?? '';
+  return safeText(redactUrl(authority.slice(authority.lastIndexOf('@') + 1)));
 }
 
 function plural(n: number, word: string): string {

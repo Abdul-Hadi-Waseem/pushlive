@@ -1,9 +1,13 @@
 {
   "name": "pushlive",
-  "version": "0.1.0",
-  "description": "Push a live test stream to any SRT URL from your Mac. One command, no files needed.",
+  "version": "0.2.0",
+  "description": "Push a live test stream to any SRT, RTMP, RTSP, RTP, UDP or TCP URL from your Mac. One command, no files needed.",
   "keywords": [
     "srt",
+    "rtmp",
+    "rtsp",
+    "rtp",
+    "udp",
     "live",
     "stream",
     "streaming",

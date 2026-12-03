@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { Defaults, ExitCode, Glyph, HELP, Limits } from './constants.js';
-import { isSrtUrl, redactUrl } from './ffmpeg.js';
+import { Defaults, ExitCode, Glyph, HELP, Limits, PRESETS, SCHEMES_TEXT } from './constants.js';
+import { protocolOf, redactUrl } from './ffmpeg.js';
 import { paint, safeText, say } from './format.js';
 import { checkFfmpeg, checkVideoFile, push } from './push.js';
 
@@ -42,6 +42,8 @@ async function main(argv: string[]): Promise<ExitCode> {
         fps: { type: 'string' },
         height: { type: 'string' },
         minutes: { type: 'string' },
+        preset: { type: 'string' },
+        once: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
       },
@@ -61,11 +63,17 @@ async function main(argv: string[]): Promise<ExitCode> {
   }
 
   const [url, ...extra] = positionals;
-  if (!url) return usageError('Missing the SRT URL.');
+  if (!url) return usageError('Missing the URL to push to.');
   if (extra.length) return usageError(`Unexpected argument: ${extra[0]}  (put the URL in quotes if it has ? or &)`);
-  if (!isSrtUrl(url)) return usageError(`The URL must start with srt://, got "${url}"`);
+  const protocol = protocolOf(url);
+  if (!protocol) return usageError(`Can't push to "${url}". The URL must start with one of: ${SCHEMES_TEXT}`);
   if (values.file !== undefined && !(existsSync(values.file) && statSync(values.file).isFile())) {
     return usageError(`File not found: ${values.file}`);
+  }
+  if (values.once && values.file === undefined) return usageError('--once needs --file (the test pattern never ends).');
+  const preset = values.preset ?? Defaults.preset;
+  if (!(PRESETS as readonly string[]).includes(preset)) {
+    return usageError(`--preset must be one of ${PRESETS.join(', ')}, got "${preset}"`);
   }
 
   let options;
@@ -73,6 +81,8 @@ async function main(argv: string[]): Promise<ExitCode> {
     options = {
       url,
       file: values.file,
+      once: values.once,
+      preset,
       bitrateKbps: positive('bitrate', values.bitrate, Limits.bitrateKbps) ?? Defaults.bitrateKbps,
       fps: positive('fps', values.fps, Limits.fps) ?? Defaults.fps,
       height: positive('height', values.height, Limits.height) ?? Defaults.height,
@@ -83,13 +93,13 @@ async function main(argv: string[]): Promise<ExitCode> {
   }
   if (options.height % 2) return usageError('--height must be an even number');
 
-  const problem = checkFfmpeg() ?? (options.file ? checkVideoFile(options.file) : null);
+  const problem = checkFfmpeg(protocol) ?? (options.file ? checkVideoFile(options.file) : null);
   if (problem) {
     say(Glyph.fail, 'red', problem);
     return ExitCode.Failed;
   }
 
-  return push(options, version());
+  return push(options, protocol, version());
 }
 
 process.exitCode = await main(process.argv.slice(2));

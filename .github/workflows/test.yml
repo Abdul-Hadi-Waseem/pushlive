@@ -21,6 +21,13 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - run: brew install ffmpeg
       - run: npm ci
+      - run: npm run build
+      # Homebrew's standard ffmpeg has no SRT, so the SRT tests would be skipped. Get ffmpeg the way users without one
+      # do: pushlive's own pinned download (SHA256-checked). This also tests that download path on every run.
+      - name: Get ffmpeg through pushlive's download
+        run: |
+          node --input-type=module -e "const m = await import('./dist/src/ffmpeg-bin.js'); console.log(await m.downloadFfmpeg(console.log));"
+          echo "$HOME/.pushlive/ffmpeg-9.1" >> "$GITHUB_PATH"
+      - run: ffmpeg -hide_banner -protocols | grep -A100 '^Output:' | grep -qx '  srt'
       - run: npm test

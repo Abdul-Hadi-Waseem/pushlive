@@ -180,6 +180,11 @@ export const SlowCheck = {
   busyLoadPerCore: 0.9,
   /** Encoder below this CPU (percent of one core) while behind: it is waiting on the network, not encoding. */
   idleEncoderCpu: 100,
+  /**
+   * 1-minute load below this many per core while behind: the Mac has plenty of room, so the upload is the limit. A
+   * `medium` 1080p50 encode held back by the network still uses 2–3 cores, so encoder CPU alone misses that case.
+   */
+  quietLoadPerCore: 0.5,
   /** Output below this share of the target bitrate is reported as "only X of Y Mbps". */
   shortOutputRatio: 0.95,
 } as const;

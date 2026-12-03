@@ -20,6 +20,7 @@ export type Machine = {
 export function slowCause(m: Machine): SlowCause {
   if (m.load >= m.cores * SlowCheck.busyLoadPerCore) return SlowCause.Cpu;
   if (Number.isFinite(m.encoderCpu) && m.encoderCpu < SlowCheck.idleEncoderCpu) return SlowCause.Network;
+  if (m.load < m.cores * SlowCheck.quietLoadPerCore) return SlowCause.Network;
   return SlowCause.Unknown;
 }
 

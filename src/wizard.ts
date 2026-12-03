@@ -80,7 +80,11 @@ async function askUrl(io: Io, ffmpegProtocols: string): Promise<string> {
   const picked = await choose<string>(
     io,
     'Protocol',
-    available.map((s) => ({ label: `${PROTOCOLS[s]?.label.padEnd(6)} ${paint('dim', PROTOCOL_HINT[s] ?? '')}`, value: s })),
+    available.map((s) => ({
+      label: `${PROTOCOLS[s]?.label.padEnd(6)} ${paint('dim', PROTOCOL_HINT[s] ?? '')}`,
+      summary: PROTOCOLS[s]?.label,
+      value: s,
+    })),
     0,
     (text) => checkUrl(text),
   );

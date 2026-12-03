@@ -55,7 +55,9 @@ same push as one command, so you can run it again without the questions or send 
 - **Nothing to prepare.** The default source is a moving test pattern with a tone, made on the fly.
   Want real pictures? Add `--file video.mp4` and it loops your video, or plays it once with `--once`.
 - **Live health at a glance.** Frames per second, the bitrate actually going out (the sparkline dips when it does),
-  and speed: when it falls behind real time it turns yellow and suggests a faster `--preset`. Dropped frames turn red.
+  and speed: when it falls behind real time it turns yellow and tells you why: your upload is full, or your Mac
+  can't encode fast enough. Dropped frames turn red.
+- **Light on your Mac.** Video files are decoded on the Mac's video chip, so the CPU goes to encoding.
 - **Reconnects by itself.** If the link drops it tries again every 5 seconds, and only gives up after 4 quick
   failures in a row, with the reason from ffmpeg. A bad video file or a typo in the command fails at once instead.
 - **Secrets stay hidden.** RTMP stream keys, `user:password@` logins and values such as `passphrase`, `password`,
@@ -121,7 +123,11 @@ pushlive "srt://host:port" --minutes 5 && echo "pushed for 5 minutes"
   above except RIST.
 - **"Could not connect" four times**: the URL, port, stream key or streamid is wrong, the receiver isn't running
   yet, or a firewall is in the way. SRT, UDP and RTP use UDP; RTMP, RTSP and TCP use TCP.
-- **"This Mac can't keep up"**: try `--preset veryfast`, or a lower `--height` or `--fps`.
+- **"Falling behind: your upload is the limit"**: your connection can't carry the bitrate. Each stream needs at
+  least its `--bitrate` in upload (two 12 Mbps pushes need 24 Mbps or more). Lower `--bitrate`, push fewer streams at
+  once, or use a faster (wired) connection. macOS's `networkQuality` shows your upload capacity.
+- **"Falling behind: this Mac can't encode fast enough"**: use the faster `--preset` it suggests (e.g. `veryfast`),
+  or a lower `--height` or `--fps`. Several pushes at once share the same CPU.
 - **Connected, then dropped at once** (or "Could not connect" although the receiver is up): the receiver refused
   the stream. Often a wrong `streamid`, stream key or `passphrase`, or someone else is already pushing to that URL.
 

@@ -18,6 +18,7 @@ import {
 } from './constants.js';
 import { buildFfmpegArgs, canSend, createProgressParser, redactUrl, widthFor, type Progress, type RunOptions } from './ffmpeg.js';
 import { card, formatDuration, paint, safeText, say, sparkline } from './format.js';
+import { readMachine, slowCause, slowTip } from './slow.js';
 
 const ERROR_TAIL_LINES = 2;
 const STDERR_KEEP_CHARS = 4000;
@@ -25,8 +26,8 @@ const FFMPEG_LOG_PREFIX = /^(\[[^\]]*\]\s*)+/;
 export const FFMPEG_MISSING = `ffmpeg is not installed. ${INSTALL_HINT}`;
 
 type RunResult = { code: number | null; reason: string; connected: boolean; liveMs: number };
-/** Shared across connection attempts so the slow-machine tip is shown once per session. */
-type Session = { slowTipShown: boolean };
+/** Shared across connection attempts so the falling-behind tip is shown once per session. */
+type Session = { slowTipShown: boolean; preset: string; targetKbps: number };
 
 /** `ffmpeg -protocols` output, or null when ffmpeg isn't installed. */
 export function ffmpegProtocols(): string | null {
@@ -75,7 +76,7 @@ export async function push(options: RunOptions, protocol: Protocol, version: str
 
   printHeader(options, protocol, version);
 
-  const session: Session = { slowTipShown: false };
+  const session: Session = { slowTipShown: false, preset: options.preset, targetKbps: options.bitrateKbps };
   const [lostText, failedText] = protocol.connected ? ['Connection lost', 'Could not connect'] : ['Sending stopped', 'Could not send'];
   let quickFailures = 0;
   let connections = 0;
@@ -184,11 +185,15 @@ function runOnce(
           connectedAt = Date.now();
           say(Glyph.ok, 'green', protocol.connected ? 'Connected' : 'Sending');
         }
-        slowReports = Number.parseFloat(p.speed ?? '') < SLOW_SPEED ? slowReports + 1 : 0;
+        const speed = Number.parseFloat(p.speed ?? '');
+        slowReports = speed < SLOW_SPEED ? slowReports + 1 : 0;
         if (slowReports >= SLOW_TIP_AFTER && !session.slowTipShown) {
           session.slowTipShown = true;
           if (statusDrawn) process.stderr.write('\n');
-          say(Glyph.retry, 'yellow', `This Mac can't keep up in real time. Try ${paint('bold', '--preset veryfast')}, or a lower --height or --fps.`);
+          // `rates` are per second of video; at speed < 1 only that fraction leaves the Mac each real second.
+          const outKbps = (rates.reduce((a, b) => a + b, 0) / rates.length) * speed;
+          const cause = slowCause(readMachine(child.pid));
+          say(Glyph.retry, 'yellow', slowTip(cause, { preset: session.preset, targetKbps: session.targetKbps, outKbps }));
         }
         // ffmpeg's own `bitrate` is a running average; the rate since the last report shows real dips.
         const sample = { bytes: Number(p.total_size), us: Number(p.out_time_us) };

@@ -15,7 +15,9 @@ export type Io = {
 /** Ctrl+C in a menu or question. */
 export class Cancelled extends Error {}
 
-export type Choice<T> = { label: string; value: T };
+/** `summary` is what the folded `✔ Prompt: …` line shows; defaults to the label without its colours. */
+export type Choice<T> = { label: string; value: T; summary?: string };
+const SGR = /\x1b\[[0-9;]*m/g;
 export type Picked<T> = { value: T; label: string; how: 'default' | 'preset' | 'custom' };
 type Key = { name?: string; ctrl?: boolean };
 
@@ -83,10 +85,12 @@ export async function choose<T>(
     const custom = await askText(io, `    Custom value (Enter = ${fallback.label}): `, (text) =>
       text.trim() === '' ? undefined : { value: parseCustom(text), label: text.trim() },
     );
-    result = custom ? { ...custom, how: 'custom' } : { ...fallback, how: 'default' };
+    result = custom
+      ? { ...custom, how: 'custom' }
+      : { value: fallback.value, label: fallback.summary ?? fallback.label.replace(SGR, ''), how: 'default' };
   } else {
     const choice = choices[picked] ?? fallback;
-    result = { ...choice, how: picked === defaultIndex ? 'default' : 'preset' };
+    result = { value: choice.value, label: choice.summary ?? choice.label.replace(SGR, ''), how: picked === defaultIndex ? 'default' : 'preset' };
   }
   out.write(`  ${paint('green', Glyph.picked)} ${prompt}: ${paint('bold', safeText(result.label))} ${paint('dim', `(${result.how})`)}\n`);
   return result;

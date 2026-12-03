@@ -95,8 +95,9 @@ export function buildFfmpegArgs(o: PushOptions): string[] {
   if (!protocol) throw new Error(`Unsupported URL: ${redactUrl(o.url)}`);
   const gop = String(o.fps * o.gopSeconds);
   const bframes = o.profile === NO_BFRAMES_PROFILE ? 0 : o.bframes;
+  // Decode files on the Mac's video chip (VideoToolbox); ffmpeg falls back to software when it can't.
   const input = o.file
-    ? ['-re', ...(o.once ? [] : ['-stream_loop', '-1']), '-i', o.file, '-map', '0:v:0', '-map', '0:a:0?']
+    ? ['-hwaccel', 'videotoolbox', '-re', ...(o.once ? [] : ['-stream_loop', '-1']), '-i', o.file, '-map', '0:v:0', '-map', '0:a:0?']
     : [
         '-re', '-f', 'lavfi', '-i', `testsrc2=size=${widthFor(o.height)}x${o.height}:rate=${o.fps}`,
         '-re', '-f', 'lavfi', '-i', `sine=frequency=${Defaults.toneHz}:sample_rate=${o.audioRate}`,

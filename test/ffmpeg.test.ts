@@ -95,6 +95,8 @@ test('buildFfmpegArgs: own file loops unless --once, audio optional, duration se
   const looped = buildFfmpegArgs({ ...base, file: '/videos/a b.mp4', fps: 25, seconds: 90 });
   assert.match(looped.join(' '), /-stream_loop -1 -i \/videos\/a b\.mp4 -map 0:v:0 -map 0:a:0\?/);
   assert.ok(!looped.join(' ').includes('lavfi'));
+  assert.match(looped.join(' '), /^.*-hwaccel videotoolbox -re -stream_loop/);
+  assert.ok(!buildFfmpegArgs(base).includes('-hwaccel'), 'the test pattern needs no decoding');
   assert.match(looped.join(' '), /-g 100 -keyint_min 100/);
   assert.equal(after(looped, '-t'), '90');
   const once = buildFfmpegArgs({ ...base, file: '/videos/a.mp4', once: true });

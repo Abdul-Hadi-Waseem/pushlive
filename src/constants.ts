@@ -170,8 +170,15 @@ export const LOG_EVERY_REPORTS = 10;
 
 /** Query parameters whose values are never printed. */
 export const SECRET_PARAMS = ['passphrase', 'password', 'pass', 'key', 'streamkey', 'token', 'secret', 'auth'] as const;
-/** In a row of slow progress reports, after this many pushlive suggests a faster preset (once). */
+/** In a row of slow progress reports, after this many pushlive says why it is falling behind (once). */
 export const SLOW_TIP_AFTER = 5;
+/** How pushlive tells a busy Mac from a full upload when the stream falls behind. */
+export const SlowCheck = {
+  /** 1-minute load at or above this many per core: the Mac is the bottleneck. */
+  busyLoadPerCore: 0.9,
+  /** Encoder below this CPU (percent of one core) while behind: it is waiting on the network, not encoding. */
+  idleEncoderCpu: 100,
+} as const;
 export const REDACTED = '***';
 export const FFMPEG = 'ffmpeg';
 export const INSTALL_HINT = 'Install it with Homebrew:  brew install ffmpeg   (https://brew.sh)';

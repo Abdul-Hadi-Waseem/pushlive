@@ -61,6 +61,15 @@ test('choose: Custom with an empty answer keeps the default', async () => {
   assert.deepEqual(picked, { label: '50', value: 50, how: 'default' });
 });
 
+test('choose: the result line shows the summary, never raw colour codes', async () => {
+  const { io, screen } = fakeTty([Keys.enter]);
+  const picked = await choose(io, 'Protocol', [{ label: 'SRT    \x1b[2msrt://host:port\x1b[0m', summary: 'SRT', value: 'srt' }], 0);
+  assert.equal(picked.label, 'SRT');
+  assert.match(screen(), /✔ Protocol: SRT \(default\)/);
+  const plain = await choose(fakeTty([Keys.enter]).io, 'X', [{ label: 'a \x1b[2mb\x1b[0m', value: 1 }], 0);
+  assert.equal(plain.label, 'a b');
+});
+
 test('choose: no Custom row when there is no parser; c does nothing then', async () => {
   const { io, screen } = fakeTty(['c', Keys.down, Keys.enter]);
   const picked = await choose(io, 'Loop', [{ label: 'Loop', value: false }, { label: 'Once', value: true }], 0);

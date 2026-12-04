@@ -6,14 +6,14 @@ import {
   CANCELLED_EXIT, Defaults, ENCODE_FLAGS, ExitCode, FFMPEG_ENV, Glyph, HELP, IGNORED_ARGS, Limits, PRESETS, PROFILES, SCHEMES_TEXT, type Protocol,
 } from './constants.js';
 import { protocolOf, redactUrl, type EncodeOptions, type RunOptions } from './ffmpeg.js';
-import { emit, human, paint, safeText, say, setJsonMode } from './format.js';
+import { emit, human, isJsonMode, paint, safeText, say, setJsonMode } from './format.js';
 import { doctor, ensureFfmpeg } from './install.js';
 import { expandHome, parseChoice, parseFile, parseNumber } from './options.js';
 import { checkVideoFile, push } from './push.js';
 import { askSource, runWizard } from './wizard.js';
 
 /** Flags that still leave "pushlive on its own in a terminal" asking the questions. */
-const WIZARD_FLAGS = new Set(['ffmpeg', 'yes']);
+const WIZARD_FLAGS = new Set(['ffmpeg']);
 
 function version(): string {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
@@ -24,6 +24,17 @@ function version(): string {
 function fail(code: number, reason: string): number {
   emit('end', { result: 'failed', exit_code: code, reason });
   return code;
+}
+
+/** --help, --version and --doctor: plain text for people; in --json mode the event, then `end` like every run. */
+function info(event: string, data: Record<string, unknown>, text: string): number {
+  if (isJsonMode()) {
+    emit(event, data);
+    emit('end', { result: 'done', exit_code: ExitCode.Ok });
+  } else {
+    console.log(text);
+  }
+  return ExitCode.Ok;
 }
 
 /**
@@ -91,18 +102,24 @@ async function main(argv: string[]): Promise<number> {
   }
   const { values, positionals } = parsed;
 
-  if (values.help) {
-    console.log(HELP);
-    return ExitCode.Ok;
+  // Stopped before streaming (a menu, a download, the file check): say so and exit like Ctrl+C. Once push() runs it handles signals itself.
+  let pushing = false;
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(signal, () => {
+      if (pushing) return;
+      human(`\n${paint('dim', 'Stopped.')}`);
+      emit('end', { result: 'stopped', exit_code: CANCELLED_EXIT });
+      process.exit(CANCELLED_EXIT);
+    });
   }
-  if (values.version) {
-    console.log(version());
-    return ExitCode.Ok;
-  }
+
+  if (values.help) return info('help', { text: HELP }, HELP);
+  if (values.version) return info('version', { version: version() }, version());
   const overrideRaw = values.ffmpeg ?? process.env[FFMPEG_ENV];
   const override = overrideRaw ? expandHome(overrideRaw) : undefined;
   if (values.doctor) {
     doctor(override);
+    if (isJsonMode()) emit('end', { result: 'done', exit_code: ExitCode.Ok });
     return ExitCode.Ok;
   }
 
@@ -147,6 +164,7 @@ async function main(argv: string[]): Promise<number> {
     return fail(ExitCode.Failed, problem);
   }
 
+  pushing = true;
   return push(options, protocol, version());
 }
 

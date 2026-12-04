@@ -31,9 +31,10 @@ npx -y pushlive "<URL>" --yes --json --minutes 10
 - **`--yes`** never asks anything. If no ffmpeg on the Mac can send the protocol, Pushlive downloads a checked,
   ready-made one into `~/.pushlive` and carries on.
 - **`--json`** prints one JSON object per line on stdout and nothing else: `start`, `ffmpeg`, `connecting`,
-  `connected`, `status` (every 10 s: `live_s`, `fps`, `mbps`, `speed`, `dropped`), `slow` (with `cause`: `network` or
-  `cpu`, and a `message`), `disconnected`, `retry`, and always a final `end` with `result` (`done`, `stopped` or
-  `failed`), `exit_code` and `reason`. Secrets (passphrase, stream key, password) appear as `***`.
+  `connected`, `status` (every 10 s: `live_s`, `fps`, `mbps`, `speed`, `dropped`), `slow` (with `cause`: `network`, `cpu` or
+  `unknown`, and a `message`), `disconnected`, `retry`, and always a final `end` with `result` (`done`, `stopped` or
+  `failed`), `exit_code` and `reason`. `--help`, `--version` and `--doctor` give one `help`, `version` or `doctor`
+  event, then `end`. Secrets (passphrase, stream key, password) appear as `***`.
 - **Always give `--minutes`**, or run it in the background: without it Pushlive streams until stopped. To stop it,
   send SIGINT (like Ctrl+C); it ends with `{"event":"end","result":"stopped",…}`.
 - **Exit codes:** `0` finished or stopped, `1` failed (gave up, no usable ffmpeg, bad video file), `2` bad command.
@@ -67,7 +68,7 @@ same push as one command, so you can run it again without the questions or send 
 ## What you see
 
 ```
-  ◉ Pushlive 0.2.0
+  ◉ Pushlive 0.3.2
 
   Target    rtmp://live.example.com/app/***
   Protocol  RTMP · FLV
@@ -75,6 +76,7 @@ same push as one command, so you can run it again without the questions or send 
   Video     1920×1080 · 50 fps · H.264 · 12 Mbps · keyframe every 4 s
   Encoder   x264 medium · high profile · 1 B-frame · 3 ref frames
   Audio     AAC · 128 kbps · 48 kHz stereo
+  ffmpeg    /opt/homebrew/bin/ffmpeg (9.1)
   Runs      until you press Ctrl+C
 
 ◌ Connecting to live.example.com…
@@ -92,8 +94,9 @@ same push as one command, so you can run it again without the questions or send 
 - **Light on your Mac.** Video files are decoded on the Mac's video chip, so the CPU goes to encoding.
 - **Reconnects by itself.** If the link drops it tries again every 5 seconds, and only gives up after 4 quick
   failures in a row, with the reason from ffmpeg. A bad video file or a typo in the command fails at once instead.
-- **Secrets stay hidden.** RTMP stream keys, `user:password@` logins and values such as `passphrase`, `password`,
-  `key`, `token` and `secret` are shown as `***` everywhere Pushlive prints them. Other parts of the URL, such as an
+- **Secrets stay hidden.** RTMP stream keys, `user:password@` logins and the values of any parameter whose name contains
+  `secret`, `token`, `key`, `pass`, `auth` or `sign` (`passphrase`, `txSecret`, `auth_key`…) are shown as `***`
+  everywhere Pushlive prints them. Other parts of the URL, such as an
   SRT `streamid`, are shown as they are.
 - **A sharp broadcast recipe.** H.264 high profile (x264 `medium`) with a capped bitrate, a keyframe every 4 seconds
   and AAC stereo. MPEG-TS for SRT, UDP, TCP, RTP and RIST (video PID 256, audio PID 257), FLV for RTMP.
@@ -148,12 +151,12 @@ To use `pushlive` without `npx`, install it once: `npm install -g pushlive`.
 ### In scripts
 
 `pushlive` exits `0` when it finished or you stopped it, `1` when it gave up, never got through before `--minutes`
-ran out, ffmpeg is missing or can't send that protocol, or the video file can't be read, and `2` for a mistake in
-the command. Status and errors go to stderr (only `--help` and `--version` print to stdout); colours switch off when
-it isn't a terminal or `NO_COLOR` is set.
+ran out, ffmpeg is missing or can't send that protocol, or the video file can't be played, and `2` for a mistake in
+the command (including a `--file` that doesn't exist). Status and errors go to stderr (`--help`, `--version`,
+`--doctor` and `--json` events print to stdout); colours switch off when it isn't a terminal or `NO_COLOR` is set.
 
 ```
-pushlive "srt://host:port" --minutes 5 && echo "pushed for 5 minutes"
+pushlive "srt://host:port" --minutes 5 --yes && echo "pushed for 5 minutes"
 ```
 
 ## Troubleshooting

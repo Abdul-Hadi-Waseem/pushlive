@@ -159,12 +159,17 @@ async function pickWord<T extends string>(io: Io, prompt: string, list: readonly
 
 /** The flags that reproduce these options; only settings that differ from the defaults. Secrets come out as ***. */
 export function commandFor(o: RunOptions): string {
-  const parts = ['pushlive', `"${redactUrl(o.url)}"`];
-  if (o.file) parts.push('--file', `"${o.file}"`);
+  const parts = ['pushlive', shellQuote(redactUrl(o.url))];
+  if (o.file) parts.push('--file', shellQuote(o.file));
   if (o.once) parts.push('--once');
   if (o.minutes) parts.push('--minutes', String(o.minutes));
   for (const key of Object.keys(ENCODE_FLAGS) as (keyof EncodeOptions)[]) {
     if (o[key] !== DEFAULT_ENCODE[key]) parts.push(`--${ENCODE_FLAGS[key]}`, String(o[key]));
   }
   return parts.join(' ');
+}
+
+/** Single quotes keep the shell from touching `?`, `&`, `$` or spaces; an embedded `'` becomes `'\''`. */
+function shellQuote(text: string): string {
+  return `'${text.replaceAll("'", "'\\''")}'`;
 }

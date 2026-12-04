@@ -52,7 +52,18 @@ test('redactUrl hides secret query values and nothing else', () => {
   for (const key of ['password', 'pass', 'key', 'streamkey', 'token', 'secret', 'auth']) {
     assert.equal(redactUrl(`udp://h:1?x=1&${key}=S3CRET&y=2`), `udp://h:1?x=1&${key}=***&y=2`, key);
   }
-  assert.equal(redactUrl('srt://h:1?mypassphrase=keep&monkey=keep'), 'srt://h:1?mypassphrase=keep&monkey=keep');
+  // Names are matched by substring, so vendor-specific names are covered too.
+  for (const key of ['passphrase', 'txSecret', 'hwSecret', 'auth_key', 'streamkey', 'X-Api-Token', 'sign']) {
+    assert.equal(redactUrl(`srt://h:1?${key}=S3CRET&x=1`), `srt://h:1?${key}=***&x=1`, key);
+  }
+  const plain = 'srt://h:1?latency=120000&streamid=live/one&pkt_size=1316&mode=caller';
+  assert.equal(redactUrl(plain), plain);
+});
+
+test('redactUrl hides the whole login password, even with @ or : in it', () => {
+  assert.equal(redactUrl('rtsp://user:p@ss@host:554/stream'), 'rtsp://user:***@host:554/stream');
+  assert.equal(redactUrl('rtsp://user:a:b@host/stream'), 'rtsp://user:***@host/stream');
+  assert.equal(redactUrl('srt://host:1?streamid=a@b'), 'srt://host:1?streamid=a@b');
 });
 
 test('redactUrl also covers a split URL, a space or quote in the value, and & in place of ?', () => {

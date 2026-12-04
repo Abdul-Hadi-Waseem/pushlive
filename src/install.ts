@@ -6,7 +6,7 @@ import {
 } from './constants.js';
 import { canSend } from './ffmpeg.js';
 import { candidates, downloadFfmpeg, findFfmpeg, ownBuild, protocolsOf, useFfmpeg, versionOf } from './ffmpeg-bin.js';
-import { emit, paint, say } from './format.js';
+import { emit, isJsonMode, paint, say } from './format.js';
 
 const Fix = { Download: 'download', Homebrew: 'homebrew', Quit: 'quit' } as const;
 type Fix = (typeof Fix)[keyof typeof Fix];
@@ -32,8 +32,8 @@ export function findBrew(paths: readonly string[] = BREW_PATHS): string | undefi
 export function installSteps(needs: string | undefined, replaceExisting: boolean): string[][] {
   const options = FFMPEG_BUILD_OPTIONS[needs ?? 'srt'] ?? FFMPEG_BUILD_OPTIONS.srt ?? [];
   return [
-    ...(replaceExisting ? [['uninstall', '--ignore-dependencies', 'ffmpeg']] : []),
     ['tap', FFMPEG_TAP],
+    ...(replaceExisting ? [['uninstall', '--ignore-dependencies', 'ffmpeg']] : []),
     ['install', FFMPEG_TAP_FORMULA, ...options],
   ];
 }
@@ -66,7 +66,7 @@ export async function ensureFfmpeg(io: Io, o: EnsureOptions): Promise<string | n
   if (o.autoYes && build) {
     say(Glyph.waiting, 'dim', `${problem}. --yes: downloading a ready-made one.`);
     fix = Fix.Download;
-  } else if (!o.interactive) {
+  } else if (!o.interactive || o.autoYes) {
     // say(), not human(): in --json mode these hints must reach the AI assistant as log events.
     say(Glyph.fail, 'red', `${problem}.`);
     if (build) say(' ', 'dim', 'Add --yes to download a ready-made one automatically, or install one yourself:');
@@ -78,7 +78,8 @@ export async function ensureFfmpeg(io: Io, o: EnsureOptions): Promise<string | n
       ...(brew ? [{ label: `Build one with Homebrew  ${paint('dim', `(several minutes: ${brewCommands})`)}`, summary: 'Homebrew', value: Fix.Homebrew }] : []),
       { label: 'No, quit', summary: 'quit', value: Fix.Quit },
     ];
-    fix = (await choose(io, `${problem}. Get one that can?`, options, 0)).value;
+    // Never default to the Homebrew row: it can uninstall the ffmpeg already there.
+    fix = (await choose(io, `${problem}. Get one that can?`, options, build ? 0 : options.length - 1)).value;
   }
 
   if (fix === Fix.Download) {
@@ -111,27 +112,39 @@ export async function ensureFfmpeg(io: Io, o: EnsureOptions): Promise<string | n
   return null;
 }
 
-/** `pushlive --doctor`: every ffmpeg on this Mac, what each can send, and which one pushlive would use for SRT. */
+/**
+ * `pushlive --doctor`: every ffmpeg on this Mac, what each can send, and which one pushlive would use for SRT.
+ * In --json mode one `doctor` event instead. The text goes to stdout, so colour follows stdout.
+ */
 export function doctor(override?: string): void {
   const bins = override ? [override] : candidates();
   const srt = PROTOCOLS.srt;
-  console.log(paint('bold', override ? 'The ffmpeg you chose:' : 'ffmpeg on this Mac, in the order pushlive tries them:'));
-  if (!bins.length) console.log('  none found');
-  for (const bin of bins) {
+  const style = process.stdout.isTTY ? paint : (_style: Parameters<typeof paint>[0], text: string) => text;
+  const rows = bins.map((bin) => {
     const protocols = protocolsOf(bin);
-    const can = protocols === null ? [] : Menu.protocols.filter((s) => {
+    const sends = protocols === null ? [] : Menu.protocols.filter((s) => {
       const p = PROTOCOLS[s];
       return p && canSend(protocols, p.needs);
-    });
-    const mark = srt && protocols !== null && canSend(protocols, srt.needs) ? paint('green', Glyph.ok) : paint('red', Glyph.fail);
-    const sends = protocols === null ? "doesn't run" : `sends ${can.map((s) => PROTOCOLS[s]?.label).join(' ') || 'nothing'}`;
-    console.log(`  ${mark} ${bin}  ${paint('dim', protocols === null ? '' : versionOf(bin))}  ${sends}`);
-  }
+    }).map((s) => PROTOCOLS[s]?.label ?? s);
+    return { path: bin, protocols, version: protocols === null ? null : versionOf(bin), sends };
+  });
   const chosen = findFfmpeg(srt, bins);
-  console.log(`\n${paint('bold', 'For SRT pushlive uses:')} ${chosen?.path ?? 'none yet; it offers to download one (or run with --yes)'}`);
+  if (isJsonMode()) {
+    emit('doctor', { ffmpeg: rows.map(({ path, version, sends }) => ({ path, version, sends })), uses: chosen?.path ?? null });
+    return;
+  }
+  console.log(style('bold', override ? 'The ffmpeg you chose:' : 'ffmpeg on this Mac, in the order pushlive tries them:'));
+  if (!rows.length) console.log('  none found');
+  for (const { path, protocols, version, sends } of rows) {
+    const mark = srt && protocols !== null && canSend(protocols, srt.needs) ? style('green', Glyph.ok) : style('red', Glyph.fail);
+    console.log(`  ${mark} ${path}  ${style('dim', version ?? '')}  ${protocols === null ? "doesn't run" : `sends ${sends.join(' ') || 'nothing'}`}`);
+  }
+  const none = override ? "none (the ffmpeg you chose can't send SRT)" : 'none yet; it offers to download one (or run with --yes)';
+  console.log(`\n${style('bold', 'For SRT pushlive uses:')} ${chosen?.path ?? none}`);
+  if (override) return;
   const build = ownBuild();
-  console.log(paint('dim', build ? `Ready-made download for this Mac (${process.arch}): ffmpeg ${OWN_FFMPEG.version} from ${build.url}` : `No ready-made download for this Mac (${process.arch}).`));
-  console.log(paint('dim', `Homebrew: ${findBrew() ?? 'not installed'}`));
+  console.log(style('dim', build ? `Ready-made download for this Mac (${process.arch}): ffmpeg ${OWN_FFMPEG.version} from ${build.url}` : `No ready-made download for this Mac (${process.arch}).`));
+  console.log(style('dim', `Homebrew: ${findBrew() ?? 'not installed'}`));
 }
 
 function use(path: string, source: 'override' | 'found' | 'download' | 'homebrew'): string {

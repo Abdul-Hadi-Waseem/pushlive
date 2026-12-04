@@ -54,7 +54,8 @@ test('installSteps: the SRT build from the homebrew-ffmpeg tap, replacing a Home
     ['tap', 'homebrew-ffmpeg/ffmpeg'],
     ['install', 'homebrew-ffmpeg/ffmpeg/ffmpeg', '--with-srt'],
   ]);
-  assert.deepEqual(installSteps('srt', true)[0], ['uninstall', '--ignore-dependencies', 'ffmpeg']);
+  // Tap first, so a failed tap never leaves the Mac without its ffmpeg.
+  assert.deepEqual(installSteps('srt', true).map((a) => a[0]), ['tap', 'uninstall', 'install']);
   assert.deepEqual(installSteps('rist', false).at(-1), ['install', 'homebrew-ffmpeg/ffmpeg/ffmpeg', '--with-srt', '--with-librist']);
 });
 
@@ -63,4 +64,34 @@ test('every protocol has its own label (RTMPS is not shown as RTMP)', () => {
   assert.equal(PROTOCOLS.rtsps?.label, 'RTSPS');
   const labels = Object.values(PROTOCOLS).map((p) => p.label);
   assert.equal(new Set(labels).size, labels.length);
+});
+
+test('--json --version: every stdout line is JSON, a version event then end', () => {
+  const r = cli(['--json', '--version']);
+  assert.equal(r.status, 0, r.stderr);
+  const all = events(r.stdout);
+  assert.match(String(all[0]?.version), /^\d+\.\d+\.\d+/);
+  assert.equal(all.at(-1)?.event, 'end');
+  assert.equal(all.at(-1)?.result, 'done');
+  assert.equal(all.at(-1)?.exit_code, 0);
+});
+
+test('--json --doctor --ffmpeg: a doctor event and end, no ANSI, and no download offer', () => {
+  const r = cli(['--json', '--doctor', '--ffmpeg', '/no/such']);
+  assert.equal(r.status, 0, r.stderr);
+  const all = events(r.stdout);
+  assert.equal(all[0]?.event, 'doctor');
+  assert.deepEqual(all[0]?.ffmpeg, [{ path: '/no/such', version: null, sends: [] }]);
+  assert.equal(all[0]?.uses, null);
+  assert.equal(all.at(-1)?.event, 'end');
+  assert.ok(!r.stdout.includes('\x1b'));
+  const text = cli(['--doctor', '--ffmpeg', '/no/such']).stdout;
+  assert.ok(!text.includes('\x1b'));
+  assert.ok(!text.includes('download'), text);
+});
+
+test('--yes on its own is a usage error, not the wizard', () => {
+  const r = cli(['--yes', '--json']);
+  assert.equal(r.status, 2);
+  assert.match(String(events(r.stdout).at(-1)?.reason), /Missing the URL/);
 });

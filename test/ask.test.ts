@@ -108,6 +108,19 @@ test('listVideos: newest first, video files only, two folder levels, at most 9',
   }
 });
 
+test('listVideos: a .ts file counts only when it starts with the MPEG-TS sync byte 0x47', () => {
+  const home = mkdtempSync(join(tmpdir(), 'pushlive-home-'));
+  try {
+    mkdirSync(join(home, 'Movies'), { recursive: true });
+    writeFileSync(join(home, 'Movies', 'real.ts'), Buffer.from([0x47, 0x40, 0x00]));
+    writeFileSync(join(home, 'Movies', 'source.ts'), 'import { x } from "./x";\n');
+    writeFileSync(join(home, 'Movies', 'empty.ts'), '');
+    assert.deepEqual(listVideos(join(home, 'nowhere'), home), [join(home, 'Movies', 'real.ts')]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('option parsers: bounds, even heights, choices, files', () => {
   assert.equal(parseNumber('--fps', '25', Limits.fps), 25);
   assert.throws(() => parseNumber('--fps', '0x50', Limits.fps), /--fps must be a whole number from 1 to 120/);
@@ -120,9 +133,10 @@ test('option parsers: bounds, even heights, choices, files', () => {
 });
 
 test('commandFor: only what differs from the defaults, secrets hidden', () => {
-  assert.equal(commandFor({ ...DEFAULT_ENCODE, url: 'srt://h:1?passphrase=SECRET' }), 'pushlive "srt://h:1?passphrase=***"');
+  assert.equal(commandFor({ ...DEFAULT_ENCODE, url: 'srt://h:1?passphrase=SECRET' }), `pushlive 'srt://h:1?passphrase=***'`);
+  assert.equal(commandFor({ ...DEFAULT_ENCODE, url: 'srt://h:1', file: "/v/it's.mp4" }), `pushlive 'srt://h:1' --file '/v/it'\\''s.mp4'`);
   assert.equal(
     commandFor({ ...DEFAULT_ENCODE, url: 'rtmp://h/app/KEY', file: '/v/a b.mp4', once: true, minutes: 5, fps: 25, preset: 'veryfast', audioRate: 44100 }),
-    'pushlive "rtmp://h/app/***" --file "/v/a b.mp4" --once --minutes 5 --fps 25 --preset veryfast --audio-rate 44100',
+    `pushlive 'rtmp://h/app/***' --file '/v/a b.mp4' --once --minutes 5 --fps 25 --preset veryfast --audio-rate 44100`,
   );
 });

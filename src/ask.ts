@@ -1,9 +1,9 @@
-import { readdirSync, statSync } from 'node:fs';
+import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { emitKeypressEvents } from 'node:readline';
 import { createInterface } from 'node:readline/promises';
-import { ANSI, Glyph, MAX_LISTED_VIDEOS, VIDEO_DIRS, VIDEO_EXTENSIONS } from './constants.js';
+import { ANSI, Glyph, MAX_LISTED_VIDEOS, MPEGTS_EXTENSION, MPEGTS_SYNC_BYTE, VIDEO_DIRS, VIDEO_EXTENSIONS } from './constants.js';
 import { paint, safeText } from './format.js';
 
 /** The terminal to ask on. Tests pass fake streams. */
@@ -114,6 +114,21 @@ export async function askText<T>(io: Io, question: string, parse: (text: string)
   }
 }
 
+/** A `.ts` file is MPEG-TS video only when it starts with the sync byte; otherwise it is TypeScript. */
+function notSourceCode(path: string): boolean {
+  if (extname(path).toLowerCase() !== MPEGTS_EXTENSION) return true;
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, 'r');
+    const first = Buffer.alloc(1);
+    return readSync(fd, first, 0, 1, 0) === 1 && first[0] === MPEGTS_SYNC_BYTE;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /** Up to MAX_LISTED_VIDEOS newest video files from VIDEO_DIRS, two folder levels deep. */
 export function listVideos(cwd = process.cwd(), home = homedir()): string[] {
   const found = new Map<string, number>();
@@ -128,7 +143,7 @@ export function listVideos(cwd = process.cwd(), home = homedir()): string[] {
       if (entry.name.startsWith('.')) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory() && depth < 2) walk(path, depth + 1);
-      else if (entry.isFile() && (VIDEO_EXTENSIONS as readonly string[]).includes(extname(entry.name).toLowerCase())) {
+      else if (entry.isFile() && (VIDEO_EXTENSIONS as readonly string[]).includes(extname(entry.name).toLowerCase()) && notSourceCode(path)) {
         try {
           found.set(path, statSync(path).mtimeMs);
         } catch {

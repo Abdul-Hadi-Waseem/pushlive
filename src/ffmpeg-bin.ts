@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { FFMPEG, FFMPEG_DIRS, OWN_FFMPEG, PUSHLIVE_DIR, type Protocol } from './constants.js';
@@ -102,30 +102,29 @@ export async function downloadFfmpeg(onProgress: (text: string) => void, home = 
   verifySha256(data, build.sha256);
   onProgress(`Checked (SHA256 matches, ${(data.length / 1e6).toFixed(0)} MB). Unpacking…`);
 
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  const zip = join(dir, 'ffmpeg.zip');
-  writeFileSync(zip, data);
-  const unzip = spawnSync('ditto', ['-x', '-k', zip, dir], { encoding: 'utf8' });
-  rmSync(zip, { force: true });
-  if (unzip.status !== 0) throw new Error(`Unpacking failed: ${unzip.stderr.trim() || `ditto exited ${unzip.status}`}`);
+  // Unpack into a private folder, then move it into place, so two pushlive runs never clobber each other.
+  const root = join(home, PUSHLIVE_DIR);
+  mkdirSync(root, { recursive: true });
+  const tmp = mkdtempSync(join(root, 'download-'));
+  try {
+    const zip = join(tmp, 'ffmpeg.zip');
+    writeFileSync(zip, data);
+    const unzip = spawnSync('ditto', ['-x', '-k', zip, tmp], { encoding: 'utf8' });
+    rmSync(zip, { force: true });
+    if (unzip.status !== 0) throw new Error(`Unpacking failed: ${unzip.stderr.trim() || `ditto exited ${unzip.status}`}`);
+    if (!existsSync(join(tmp, FFMPEG))) throw new Error('The download had no ffmpeg binary in it.');
+    chmodSync(join(tmp, FFMPEG), 0o755);
 
-  // The binary may sit at the top of the zip or one folder down; put it where ownFfmpegPath expects it.
-  const inside = findFile(dir, FFMPEG);
-  if (!inside) throw new Error('The download had no ffmpeg binary in it.');
-  if (inside !== target) renameSync(inside, target);
-  chmodSync(target, 0o755);
-  return target;
-}
-
-function findFile(dir: string, name: string, depth = 0): string | undefined {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isFile() && entry.name === name) return path;
-    if (entry.isDirectory() && depth < 2) {
-      const deeper = findFile(path, name, depth + 1);
-      if (deeper) return deeper;
+    // Another run may have finished first: a target that already works stays.
+    if (protocolsOf(target) !== null) return target;
+    rmSync(dir, { recursive: true, force: true });
+    try {
+      renameSync(tmp, dir);
+    } catch (err) {
+      if (protocolsOf(target) === null) throw err;
     }
+    return target;
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
-  return undefined;
 }

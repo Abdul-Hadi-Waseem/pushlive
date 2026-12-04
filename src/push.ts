@@ -18,7 +18,7 @@ import { buildFfmpegArgs, createProgressParser, redactUrl, widthFor, type Progre
 import { tilde } from './ask.js';
 import { ffmpegPath, versionOf } from './ffmpeg-bin.js';
 import { card, emit, formatDuration, human, isJsonMode, paint, safeText, say, sparkline } from './format.js';
-import { readMachine, slowCause, slowTip } from './slow.js';
+import { isSlowReport, readMachine, reportSpeed, slowCause, slowTip } from './slow.js';
 
 const ERROR_TAIL_LINES = 2;
 const STDERR_KEEP_CHARS = 4000;
@@ -54,6 +54,7 @@ export async function push(options: RunOptions, protocol: Protocol, version: str
   const killChild = () => void child?.kill('SIGKILL');
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+  process.on('SIGHUP', stop);
   process.on('exit', killChild);
   process.stderr.on('error', stop);
 
@@ -120,6 +121,7 @@ export async function push(options: RunOptions, protocol: Protocol, version: str
   } finally {
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
+    process.off('SIGHUP', stop);
     process.off('exit', killChild);
     process.stderr.off('error', stop);
   }
@@ -181,7 +183,7 @@ function runOnce(
     let statusDrawn = false;
     let stderr = '';
     const rates: number[] = [];
-    let previous: { bytes: number; us: number } | undefined;
+    let previous: { bytes: number; us: number; at: number } | undefined;
 
     child.stdout?.setEncoding('utf8').on(
       'data',
@@ -193,8 +195,9 @@ function runOnce(
           emit('connected', { has_handshake: protocol.connected });
           say(Glyph.ok, 'green', protocol.connected ? 'Connected' : 'Sending');
         }
-        const speed = Number.parseFloat(p.speed ?? '');
-        slowReports = speed < SLOW_SPEED ? slowReports + 1 : 0;
+        const sample = { bytes: Number(p.total_size), us: Number(p.out_time_us), at: Date.now() };
+        const speed = reportSpeed(previous, sample);
+        slowReports = isSlowReport(speed, sample.at - connectedAt) ? slowReports + 1 : 0;
         if (slowReports >= SLOW_TIP_AFTER && !session.slowTipShown) {
           session.slowTipShown = true;
           if (statusDrawn) process.stderr.write('\n');
@@ -212,14 +215,13 @@ function runOnce(
           say(Glyph.retry, 'yellow', message);
         }
         // ffmpeg's own `bitrate` is a running average; the rate since the last report shows real dips.
-        const sample = { bytes: Number(p.total_size), us: Number(p.out_time_us) };
         if (previous && sample.us > previous.us && sample.bytes >= previous.bytes) {
           rates.push(((sample.bytes - previous.bytes) * 8000) / (sample.us - previous.us));
           if (rates.length > SPARK_SAMPLES) rates.shift();
         }
         if (Number.isFinite(sample.bytes) && Number.isFinite(sample.us)) previous = sample;
         if ((process.stderr.isTTY && !isJsonMode()) || reports++ % LOG_EVERY_REPORTS === 0) {
-          statusDrawn = writeStatus(p, Date.now() - connectedAt, rates) || statusDrawn;
+          statusDrawn = writeStatus(p, Date.now() - connectedAt, rates, speed) || statusDrawn;
         }
       }),
     );
@@ -231,7 +233,7 @@ function runOnce(
       if (statusDrawn) process.stderr.write('\n');
       // Once trimmed, the first line may start mid-way through `passphrase=…`; drop it rather than risk the value.
       const kept = stderr.length >= STDERR_KEEP_CHARS ? stderr.slice(stderr.indexOf('\n') + 1) : stderr;
-      const reason = redactUrl(cleanLines(kept).slice(-ERROR_TAIL_LINES).join(' | ')) || fallback;
+      const reason = cleanLines(kept).slice(-ERROR_TAIL_LINES).map(redactUrl).join(' | ') || fallback;
       resolve({ code, reason, connected: connectedAt !== undefined, liveMs: connectedAt ? Date.now() - connectedAt : 0 });
     };
     child.on('error', (err) => finish(null, err.message));
@@ -246,10 +248,9 @@ function cleanLines(text: string): string[] {
 }
 
 /** Returns true when it drew the in-place line (a terminal), false when it printed a log line. */
-function writeStatus(p: Progress, liveMs: number, rates: number[]): boolean {
+function writeStatus(p: Progress, liveMs: number, rates: number[], speed: number): boolean {
   const mbps = (rates.at(-1) ?? Number.parseFloat(p.bitrate ?? '')) / 1000;
   const fps = Number.parseFloat(p.fps ?? '');
-  const speed = Number.parseFloat(p.speed ?? '');
   const dropped = Number.parseInt(p.drop_frames ?? '0', 10) || 0;
   if (isJsonMode()) {
     const num = (n: number, digits: number) => (Number.isFinite(n) ? Number(n.toFixed(digits)) : null);

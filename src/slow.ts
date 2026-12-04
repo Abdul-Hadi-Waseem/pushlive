@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { cpus, loadavg } from 'node:os';
-import { PRESETS, SlowCheck } from './constants.js';
+import { PRESETS, SLOW_SPEED, SlowCheck } from './constants.js';
 
 export const SlowCause = { Cpu: 'cpu', Network: 'network', Unknown: 'unknown' } as const;
 export type SlowCause = (typeof SlowCause)[keyof typeof SlowCause];
@@ -12,6 +12,17 @@ export type Machine = {
   /** The encoder's CPU use in percent of one core (macOS `ps %cpu`), or NaN when unknown. */
   encoderCpu: number;
 };
+
+/** ffmpeg's `speed=` is an average since the start; this is the speed between two progress reports (NaN when unknown). */
+export function reportSpeed(prev: { us: number; at: number } | undefined, cur: { us: number; at: number }): number {
+  const wallSeconds = prev ? (cur.at - prev.at) / 1000 : 0;
+  return prev && wallSeconds > 0 && cur.us > prev.us ? (cur.us - prev.us) / 1e6 / wallSeconds : Number.NaN;
+}
+
+/** A report only counts as slow once the connection is past its grace period. */
+export function isSlowReport(speed: number, sinceConnectedMs: number): boolean {
+  return sinceConnectedMs >= SlowCheck.graceMs && speed < SLOW_SPEED;
+}
 
 /**
  * Falling behind real time has two usual causes. A busy Mac: the load is near the core count. A full upload: the

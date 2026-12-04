@@ -42,7 +42,8 @@ export const DEFAULT_ENCODE: EncodeOptions = {
 export type Progress = Record<string, string>;
 
 const URL_PATTERN = /^([a-z][a-z0-9+.-]*):\/\/(.+)$/is;
-const USERINFO_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:]*:)[^\s/@]*@/gi;
+/** The password runs from the first `:` of the login to the last `@` before the path. */
+const USERINFO_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:?#]*:)[^\s/?#]*@/gi;
 /** `rtmp://host/app/KEY`: the last path segment after at least one app segment is the stream key. */
 const RTMP_STREAM_KEY = /(\brtmp[a-z]*:\/\/[^\s/?#]+\/(?:[^\s/?#]+\/)+)[^\s/?#"'|&]+/gi;
 
@@ -73,11 +74,11 @@ export function withDefaults(url: string, defaults: Record<string, string>): str
 
 /**
  * Called before printing anything that may contain a URL. Hides the password in `user:pass@`, an RTMP stream key,
- * and secret query values (passphrase, token, key…) up to the next `&` or line end, whether the key follows `?`, `&`,
+ * and values of query parameters whose name has secret, token, key, pass, auth or sign in it up to the next `&` or line end, whether the key follows `?`, `&`,
  * a space, a quote or starts the text (a URL split across two arguments).
  */
 export function redactUrl(text: string): string {
-  const params = new RegExp(`(^|[?&\\s"'])((?:${SECRET_PARAMS.join('|')})=)[^&\\n]*`, 'gi');
+  const params = new RegExp(`(^|[?&\\s"'])([\\w.-]*(?:${SECRET_PARAMS.join('|')})[\\w.-]*=)[^&\\n]*`, 'gi');
   return text
     .replace(USERINFO_PASSWORD, `$1${REDACTED}@`)
     .replace(RTMP_STREAM_KEY, `$1${REDACTED}`)

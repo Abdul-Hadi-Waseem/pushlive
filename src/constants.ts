@@ -60,6 +60,9 @@ export const ENCODE_FLAGS = {
 export const VIDEO_DIRS = ['.', 'Movies', 'Downloads'] as const;
 export const VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.mov', '.ts', '.webm', '.flv', '.m4v'] as const;
 export const MAX_LISTED_VIDEOS = 9;
+/** Extension and first byte of an MPEG-TS video; a `.ts` file that doesn't start with 0x47 is TypeScript, not video. */
+export const MPEGTS_EXTENSION = '.ts';
+export const MPEGTS_SYNC_BYTE = 0x47;
 
 /** MPEG-TS PIDs pinned for video and audio, so receivers configured for 256/257 always match. */
 export const TS_PIDS = { video: 256, audio: 257 } as const;
@@ -170,8 +173,8 @@ export const SPARK_SAMPLES = 10;
 /** Off a terminal, print one status line per this many progress reports (one report a second). */
 export const LOG_EVERY_REPORTS = 10;
 
-/** Query parameters whose values are never printed. */
-export const SECRET_PARAMS = ['passphrase', 'password', 'pass', 'key', 'streamkey', 'token', 'secret', 'auth'] as const;
+/** Query parameters whose name contains any of these (case-insensitive) never have their value printed. */
+export const SECRET_PARAMS = ['secret', 'token', 'key', 'pass', 'auth', 'sign'] as const;
 /** In a row of slow progress reports, after this many pushlive says why it is falling behind (once). */
 export const SLOW_TIP_AFTER = 5;
 /** How pushlive tells a busy Mac from a full upload when the stream falls behind. */
@@ -185,6 +188,8 @@ export const SlowCheck = {
    * `medium` 1080p50 encode held back by the network still uses 2–3 cores, so encoder CPU alone misses that case.
    */
   quietLoadPerCore: 0.5,
+  /** A fresh connection is not judged: x264's lookahead starts it slow, and the load average lags. */
+  graceMs: 30_000,
   /** Output below this share of the target bitrate is reported as "only X of Y Mbps". */
   shortOutputRatio: 0.95,
 } as const;
@@ -276,4 +281,4 @@ Tips
   Put the URL in quotes. Protocol settings (streamid, passphrase, latency, stream key) go in the URL.
   Supported: ${SCHEMES_TEXT}
   If the link drops, Pushlive reconnects by itself. Passwords and stream keys are shown as ***.
-  Needs ffmpeg; if it is missing or can't send SRT, pushlive offers to install one with Homebrew.`;
+  Needs ffmpeg; if it is missing or can't send SRT, pushlive offers to download a ready-made one or build one with Homebrew.`;

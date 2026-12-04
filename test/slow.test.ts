@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SlowCause, slowCause, slowTip } from '../src/slow.js';
+import { isSlowReport, reportSpeed, SlowCause, slowCause, slowTip } from '../src/slow.js';
 
 test('slowCause: a busy Mac is the CPU; an idle encoder on a quiet Mac is the upload', () => {
   // The 4K case: load 15.7 on 12 cores, encoder at 356 %.
@@ -29,4 +29,19 @@ test('slowTip: names the cause, shows what is getting out, never suggests the pr
   // Output at or above the target (audio + MPEG-TS overhead) is not called "only".
   assert.ok(!slowTip(SlowCause.Unknown, { preset: 'medium', targetKbps: 12000, outKbps: 12900 }).includes('Only'));
   assert.match(slowTip(SlowCause.Unknown, { preset: 'medium', targetKbps: 12000, outKbps: Number.NaN }), /either this Mac or your upload.*--preset fast/);
+});
+
+test('reportSpeed: video time gained over wall time between two reports, not ffmpeg\'s running average', () => {
+  const first = { us: 1_000_000, at: 10_000 };
+  assert.ok(Number.isNaN(reportSpeed(undefined, first)));
+  assert.equal(reportSpeed(first, { us: 1_600_000, at: 11_000 }), 0.6);
+  assert.equal(reportSpeed(first, { us: 2_000_000, at: 11_000 }), 1);
+  assert.ok(Number.isNaN(reportSpeed(first, { us: 1_000_000, at: 11_000 })));
+});
+
+test('isSlowReport: nothing is slow during the first 30 s of a connection', () => {
+  assert.equal(isSlowReport(0.6, 29_000), false);
+  assert.equal(isSlowReport(0.6, 30_000), true);
+  assert.equal(isSlowReport(1, 60_000), false);
+  assert.equal(isSlowReport(Number.NaN, 60_000), false);
 });
